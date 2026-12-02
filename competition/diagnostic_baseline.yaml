@@ -21,7 +21,7 @@ rollout_top_k: -1
 rollout_min_p: 0.0
 rollout_repetition_penalty: 1.0
 rollout_max_tokens: 16
-rollout_thinking: false
+rollout_thinking: true
 enable_prefetch: false
 sync_weights_every_n_steps: 1
 train_on_sampled_tokens: true
