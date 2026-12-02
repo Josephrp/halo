@@ -8,7 +8,7 @@ from halo.environments.environment_base import EnvironmentBase
 from halo.environments.episodes.episode_keys import COMPLETED_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Message, StepOutcome, Trajectory, task_prompt
-from halo.inference.response import ENGINE_CUT_FINISH_REASONS
+from halo.inference.response import FINISH_REASON_ABORT, FINISH_REASON_LENGTH
 
 
 class DiagnosticEnvironment(EnvironmentBase):
@@ -50,10 +50,15 @@ class DiagnosticEnvironment(EnvironmentBase):
         )
 
     def _step_single(self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None) -> StepOutcome:
-        if context and context.get("finish_reason") in ENGINE_CUT_FINISH_REASONS:
+        # A one-token length cut is the intended action boundary. An engine abort is not.
+        if context and context.get("finish_reason") == FINISH_REASON_ABORT:
             return self._recover_length_cutoff(trajectory)
         if not action.strip():
             return self._recover_empty_turn(trajectory)
+        if context and context.get("finish_reason") == FINISH_REASON_LENGTH:
+            # Halo normally masks engine-cut fragments. Here a single sampled
+            # token is the complete action, so both successes and failures train.
+            trajectory.messages[-1].truncated = False
 
         row_context = trajectory.info["context"]
         world = DiagnosticEnv(row_context["seed"], row_context["split"], budget=self.budget, horizon=self.horizon)

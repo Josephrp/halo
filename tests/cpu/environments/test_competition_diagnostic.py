@@ -49,5 +49,20 @@ def test_diagnostic_rejects_case_context_mismatch():
         environment.reset([prompt], [{"seed": 3, "split": "holdout"}])
 
 
+@pytest.mark.cpu
+def test_one_token_length_cut_is_an_action():
+    world = DiagnosticEnv(3, "train", horizon=4)
+    prompt = json.dumps(world.observation(), sort_keys=True, separators=(",", ":"))
+    environment = DiagnosticEnvironment(horizon=4)
+    episode_id = environment.reset([prompt], [{"seed": 3, "split": "train"}])[0][0]
+    choice = next(action.id for action in world.case.actions if action.kind == "commit")
+    result = environment.step([episode_id], [choice], [{"finish_reason": "length"}])[0]
+    assert result.done
+    assert result.trajectory.info["diagnostic_history"] == [choice]
+    assert len(result.trajectory.info["vcv_proxy"]) == 1
+    assert not result.trajectory.messages[-1].untrainable
+    environment.cleanup([episode_id])
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))

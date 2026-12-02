@@ -1,6 +1,14 @@
 # Diagnostic verifier control variate experiment
 
-**Status:** source scaffold only. No Halo image test, model rollout, training run, or measured gain has completed.
+**Status (Dec 2):** the scaffold passed Ruff and its targeted tests in Halo's Hopper image. The full conventions
+suite passed after the one-token trainer extension (771 passed, four skipped, 4150 subtests); the SFT generator's
+targeted conventions and tests passed separately (21 passed, 28 subtests). A one-step stock environmental-GRPO
+smoke run on two Hugging Face H200 Jobs exercised
+Qwen3-4B-Instruct-2507, four diagnostic rollouts, a trainer update, and cross-job SGLang weight sync. The custom
+one-token trainer also completed an alpha=0 step, but its four episodes all failed and gave zero gradient. These are
+integration checks, not a measured VCV gain. A 200-step verifier-demonstration SFT warm-start scored 57/128
+strict recoveries (44.5%) on held-out cases, versus 22/128 (17.2%) for the untouched model under the earlier
+one-token evaluation. No alpha>0 training or matched RL held-out comparison is complete.
 
 The one research path is a sparse, executable verifier control variate for post-training. The simulator presents
 public priors and telemetry likelihoods for one hidden distributed training fault. The model chooses opaque probe
@@ -12,7 +20,8 @@ are auxiliary, not reward labels.
 `diagnostic_world.py` generates the cases and transitions. `diagnostic_environment.py` adapts them to Halo's
 multi-turn rollout contract and records the proxy menu before each action. `diagnostic_baseline.yaml` is a stock
 GRPO smoke configuration, not yet the matched baseline for the proposed estimator. `verifier_control_variate.py`
-contains the differentiable one-decision loss; it is not connected to the trainer yet.
+contains the differentiable one-decision loss. `vcv_trainer.py` connects it to a one-token action run through
+Halo's rollout and weight-sync path; the alpha=0 smoke ran, while the nonzero-alpha path remains untested on GPU.
 
 The estimator requires fresh on-policy samples from the same full-support distribution used for the candidate
 probabilities. A leave-one-out baseline must exclude the sampled episode. The proxy is fixed from information
@@ -23,23 +32,34 @@ reward-masked variants without separate analysis.
 
 The next gates, in order, are:
 
-1. In the Halo Hopper or Blackwell image on cloud compute, run Ruff, the conventions suite, and the two new CPU
-   tests. Fix failures before a GPU job.
+1. Run the full Halo conventions suite after the one-token trainer extension. This passed with 771 tests and four
+   skips; the SFT generator's targeted CPU gate also passed.
 2. Generate train cases and disjoint held-out cases inside the cloud image with
    `python -m competition.generate_diagnostic_data --output competition/data/diagnostic_train.jsonl --split train --count 512`
    and the same command using `diagnostic_holdout.jsonl`, `--split holdout`, `--count 128`.
-3. Serve Qwen3-4B-Instruct-2507 from a separate cloud GPU, run a short stock Halo smoke rollout, and evaluate
-   the untouched base model on the held-out cases. Check exact action format, token IDs, loss masks, and the
-   fraction of recoverable cases before spending a full training budget.
-4. Connect the corrected loss to Halo with a fixed normalizer and leave-one-out baseline. Check the sampled-token
-   identity and probabilities under temperature 1, and compare alpha=0 with alpha>0 under the same policy,
-   cases, server, GPU, and seed. Calibrate alpha on independent training batches only.
+3. Warm-start the policy from verifier-generated demonstrations. A 200-step warm-start passed this gate with
+   57/128 strict recoveries and zero invalid actions on held-out cases. The untouched model scored 22/128 strict
+   recoveries (17.2%) on held-out cases with one-token greedy decoding; a greedy public-proxy policy scored 70/128
+   (54.7%) on the same cases. A prior-only commit scored 34/128 (26.6%). The gap is headroom, not a forecast of
+   further model learning. The one-token alpha=0 smoke had four failures, so that group could not train. The SFT
+   probe's adapter was ephemeral to its Job and must be recreated or persisted for matched RL trials.
+4. Compare the corrected loss at alpha=0 with alpha>0 from the same warm-start policy, cases, server, GPU and
+   seed. Check the sampled-token identity, the served sampling probabilities under temperature 1, and the
+   fraction of valid training rows. Calibrate alpha on independent training batches only.
 5. Continue only if gradient variance drops materially with acceptable end-to-end overhead and held-out strict
    recovery improves after a matched budget. Report uncertainty and any regression. The toy workbench results
    do not count toward this gate.
 
 The task is synthetic. A convincing competition result will also need evidence that learned diagnosis transfers
 beyond these generated cases, plus public training/evaluation data and a publicly downloadable model by the cutoff.
+
+Cloud evidence: the successful stock one-step trainer was Hugging Face Job `6b1055522568543f63dd665a`; its paired
+SGLang server was Job `6b1053c3219d723235d47613`. The initial trainer attempt `6b1054df2568543f63dd6549`
+failed at template validation because `rollout_thinking: false` is unsupported by the Instruct-2507 template; the
+config now uses `true`. The one-token alpha=0 trainer with trainable cut-token rows was Job
+`6b10596b2568543f63dd6f11`, and the untouched-model held-out evaluation was Job `6b105a2e2568543f63dd709c`.
+The full post-extension conventions suite was Job `6b105ad1219d723235d486c8`. The successful 200-step SFT and
+held-out evaluation was Job `6b105d12219d723235d48c56`.
 
 Action-dependent control variates are established research, including
 [trajectory-wise policy-gradient control variates](https://arxiv.org/abs/1908.03263) and the 2026
