@@ -5,10 +5,12 @@ suite passed after the one-token trainer extension (771 passed, four skipped, 41
 targeted conventions and tests passed separately (21 passed, 28 subtests). A one-step stock environmental-GRPO
 smoke run on two Hugging Face H200 Jobs exercised
 Qwen3-4B-Instruct-2507, four diagnostic rollouts, a trainer update, and cross-job SGLang weight sync. The custom
-one-token trainer also completed an alpha=0 step, but its four episodes all failed and gave zero gradient. These are
-integration checks, not a measured VCV gain. A 200-step verifier-demonstration SFT warm-start scored 57/128
+one-token trainer also completed an alpha=0 step, but its four episodes all failed and gave zero gradient. A
+warm-started alpha=0.5 smoke subsequently completed one update with four rollouts, reward 0.5, no untrainable
+rows, and nonzero gradient. These are integration checks, not a measured VCV gain. A 200-step
+verifier-demonstration SFT warm-start scored 57/128
 strict recoveries (44.5%) on held-out cases, versus 22/128 (17.2%) for the untouched model under the earlier
-one-token evaluation. No alpha>0 training or matched RL held-out comparison is complete.
+one-token evaluation. No matched RL held-out comparison is complete.
 
 The one research path is a sparse, executable verifier control variate for post-training. The simulator presents
 public priors and telemetry likelihoods for one hidden distributed training fault. The model chooses opaque probe
@@ -21,7 +23,7 @@ are auxiliary, not reward labels.
 multi-turn rollout contract and records the proxy menu before each action. `diagnostic_baseline.yaml` is a stock
 GRPO smoke configuration, not yet the matched baseline for the proposed estimator. `verifier_control_variate.py`
 contains the differentiable one-decision loss. `vcv_trainer.py` connects it to a one-token action run through
-Halo's rollout and weight-sync path; the alpha=0 smoke ran, while the nonzero-alpha path remains untested on GPU.
+Halo's rollout and weight-sync path; both alpha=0 and alpha=0.5 passed one-step GPU integration checks.
 
 The estimator requires fresh on-policy samples from the same full-support distribution used for the candidate
 probabilities. A leave-one-out baseline must exclude the sampled episode. The proxy is fixed from information
@@ -59,7 +61,10 @@ failed at template validation because `rollout_thinking: false` is unsupported b
 config now uses `true`. The one-token alpha=0 trainer with trainable cut-token rows was Job
 `6b10596b2568543f63dd6f11`, and the untouched-model held-out evaluation was Job `6b105a2e2568543f63dd709c`.
 The full post-extension conventions suite was Job `6b105ad1219d723235d486c8`. The successful 200-step SFT and
-held-out evaluation was Job `6b105d12219d723235d48c56`.
+held-out evaluation was Job `6b105d12219d723235d48c56`. The warm-started alpha=0.5 one-step trainer was Job
+`6b105f30219d723235d490b2`, paired with SGLang server Job `6b105f2f219d723235d490af`; the server was
+canceled after the trainer completed. The warm-start was rebuilt in that trainer Job because the Jobs-only token
+cannot write to a persistent Storage Bucket.
 
 Action-dependent control variates are established research, including
 [trajectory-wise policy-gradient control variates](https://arxiv.org/abs/1908.03263) and the 2026
