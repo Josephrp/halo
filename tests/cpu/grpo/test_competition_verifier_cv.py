@@ -48,3 +48,7 @@ def test_verifier_cv_rejects_duplicate_candidates():
             torch.tensor([0.0]),
             alpha=0.5,
         )
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

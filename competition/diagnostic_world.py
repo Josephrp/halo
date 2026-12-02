@@ -1,8 +1,8 @@
 """Deterministic diagnostic cases, state transitions, and pre-action verifier values."""
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Mapping, Sequence
 
 import numpy as np
 
@@ -275,23 +275,23 @@ class DiagnosticEnv:
         entries = []
         for a in c.actions:
             if a.kind == "probe":
-                entries.append(dict(id=a.id, kind=a.kind, metric=PROBE_NAMES[a.choice],
-                                    cost=c.costs[a.choice], available=_allowed(c,p,a)))
+                entries.append({"id": a.id, "kind": a.kind, "metric": PROBE_NAMES[a.choice],
+                                "cost": c.costs[a.choice], "available": _allowed(c,p,a)})
             else:
-                entries.append(dict(id=a.id, kind=a.kind, diagnosis=FAULTS[a.choice],
-                                    proposed_intervention=INTERVENTIONS[a.choice], cost=0,
-                                    available=_allowed(c,p,a)))
+                entries.append({"id": a.id, "kind": a.kind, "diagnosis": FAULTS[a.choice],
+                                "proposed_intervention": INTERVENTIONS[a.choice], "cost": 0,
+                                "available": _allowed(c,p,a)})
         # The reproducible harness ID includes the seed; do not hand it to
         # the policy, since it could be used to reconstruct the private draw.
-        return dict(hypotheses=list(FAULTS),
-                    prior=list(c.prior), outcome_names=list(OUTCOMES),
-                    telemetry_model={name: c.likelihoods[i] for i,name in enumerate(PROBE_NAMES)},
-                    evidence=[dict(id=e.id, metric=PROBE_NAMES[e.probe], reading=OUTCOMES[e.outcome])
-                              for e in p.evidence], actions=entries,
-                    remaining_budget=c.budget-p.spent, remaining_turns=c.horizon-p.steps,
-                    spent=p.spent, invalid_actions=p.invalid, done=p.done,
-                    terminal_reason=p.terminal_reason,
-                    committed_diagnosis=None if p.diagnosis is None else FAULTS[p.diagnosis])
+        return {"hypotheses": list(FAULTS),
+                "prior": list(c.prior), "outcome_names": list(OUTCOMES),
+                "telemetry_model": {name: c.likelihoods[i] for i,name in enumerate(PROBE_NAMES)},
+                "evidence": [{"id": e.id, "metric": PROBE_NAMES[e.probe], "reading": OUTCOMES[e.outcome]}
+                             for e in p.evidence], "actions": entries,
+                "remaining_budget": c.budget-p.spent, "remaining_turns": c.horizon-p.steps,
+                "spent": p.spent, "invalid_actions": p.invalid, "done": p.done,
+                "terminal_reason": p.terminal_reason,
+                "committed_diagnosis": None if p.diagnosis is None else FAULTS[p.diagnosis]}
 
     def step(self, action_id: str, *, evidence: Sequence[str] = (), intervention: str | None = None) -> dict:
         """Choose opaque menu ID; commit requires explicit claimed evidence IDs.

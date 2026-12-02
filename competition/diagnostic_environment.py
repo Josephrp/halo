@@ -3,13 +3,12 @@
 import json
 from typing import Any
 
+from competition.diagnostic_world import DiagnosticEnv, candidate_proxy, suggested_evidence
 from halo.environments.environment_base import EnvironmentBase
 from halo.environments.episodes.episode_keys import COMPLETED_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
 from halo.environments.episodes.messages import Message, StepOutcome, Trajectory, task_prompt
 from halo.inference.response import ENGINE_CUT_FINISH_REASONS
-
-from competition.diagnostic_world import DiagnosticEnv, candidate_proxy, suggested_evidence
 
 
 class DiagnosticEnvironment(EnvironmentBase):

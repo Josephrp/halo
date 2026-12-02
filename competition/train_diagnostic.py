@@ -5,7 +5,6 @@ from halo.entrypoints.script import with_distributed_teardown
 from halo.environments.registry import register_environment
 from scripts.training.grpo.environmental import main
 
-
 register_environment("diagnostic", lambda config: DiagnosticEnvironment(**config))
 
 

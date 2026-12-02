@@ -47,3 +47,7 @@ def test_diagnostic_rejects_case_context_mismatch():
     environment = DiagnosticEnvironment(horizon=4)
     with pytest.raises(ValueError, match="prompt differs"):
         environment.reset([prompt], [{"seed": 3, "split": "holdout"}])
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))
