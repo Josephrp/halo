@@ -23,9 +23,9 @@ from pathlib import Path
 
 from huggingface_hub import run_job
 
-# The trainer runs the hopper image (FA2 fallback) so it also fits Ada/Ampere GPUs (l40sx1, a100).
+# The hopper image ships sm_90 cubins only, so the trainer needs an h200; on rtx-pro-6000
+# (sm_120) pass --trainer-image public.ecr.aws/whitecircle/halo:blackwell-1.3.0 instead.
 TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
-SMOKE_TRAINER_IMAGE = TRAINER_IMAGE
 SERVER_IMAGE = "public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0"
 
 
@@ -84,7 +84,6 @@ def main() -> None:
         args.model = "Qwen/Qwen3-0.6B"
         args.server_flavor = args.smoke_gpu
         args.trainer_flavor = args.smoke_trainer_gpu or args.smoke_gpu
-        args.trainer_image = SMOKE_TRAINER_IMAGE
         args.steps, args.train, args.holdout, args.max_tokens = 2, 8, 4, 512
         args.timeout_minutes = 90
     if args.gens < 2:
