@@ -31,6 +31,6 @@ def sequence_vcv_advantages(
         total_r = sum(group_r)
         q_mean = sum(group_q) / group_size
         for r, q in zip(group_r, group_q, strict=True):
-            baseline = (group_size * r - total_r) / (group_size - 1)
-            advantages.append(r - baseline - alpha * (q - q_mean))
+            # (G*r - sum)/(G-1) is exactly r - mean(others): the leave-one-out advantage.
+            advantages.append((group_size * r - total_r) / (group_size - 1) - alpha * (q - q_mean))
     return advantages

@@ -24,8 +24,7 @@ def test_proxy_subtracts_only_its_action_dependent_part():
 @pytest.mark.cpu
 def test_groups_are_independent_and_alpha_validated():
     adv = sequence_vcv_advantages([1.0, 1.0, 0.0, 0.0], [0.5] * 4, group_size=2, alpha=0.5)
-    assert adv[0] == pytest.approx(adv[1]) == pytest.approx(1.0)
-    assert adv[2] == pytest.approx(adv[3]) == pytest.approx(0.0)
+    assert adv == pytest.approx([0.0, 0.0, 0.0, 0.0])
     with pytest.raises(ValueError, match="alpha"):
         sequence_vcv_advantages([1.0, 0.0], [0.0, 0.0], group_size=2, alpha=1.5)
     with pytest.raises(ValueError, match="complete groups"):

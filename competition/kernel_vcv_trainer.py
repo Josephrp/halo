@@ -59,9 +59,13 @@ class KernelVCVTrainer(DistributedAsyncEnvironmentalGRPOTrainer):
         if tool_mask is not None:
             row_mask = row_mask & tool_mask.bool().any(dim=1)
         width = completion_ids.shape[1]
+        # Score the generated kernel, so the forward must see prompt AND completion: the kept
+        # logits at the last prompt position and after predict the completion tokens.
+        input_ids = torch.cat([inputs["prompt_ids"], completion_ids], dim=1)
+        attention_mask = torch.cat([inputs["prompt_mask"], inputs["completion_mask"]], dim=1)
         logits = model(
-            input_ids=inputs["prompt_ids"],
-            attention_mask=inputs["prompt_mask"],
+            input_ids=input_ids,
+            attention_mask=attention_mask,
             logits_to_keep=width + 1,
             use_cache=False,
         ).logits[:, :-1].float()

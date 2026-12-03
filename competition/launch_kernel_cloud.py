@@ -5,9 +5,11 @@ Run from the repository root with a Jobs-only HF_TOKEN in the environment:
     python -m competition.launch_kernel_cloud --seeds 731,732,733          # 3-seed matched run
 
 One cheap rollout-server Job is shared by every seed and arm; one trainer Job loops
-over seeds x alphas sequentially. CUDA 13 needs SM80+, so T4 is never used: the
-smoke runs on l4x1 with Qwen3-0.6B, the real run on rtx-pro-6000 (trainer) +
-l4x1 (server).
+over seeds x alphas sequentially. CUDA 13 needs SM80+, so T4 is never used. Cost
+model (Jobs bill by the minute of wall time, so slower-cheaper GPUs can lose):
+trainer l40sx1 ($1.80/hr, 48GB fits 4B bf16 LoRA) + server l4x1 ($0.80/hr, 24GB
+fits SGLang 4B) gives the lowest total for the 3-seed matched run, about $9-13 in
+HF credits; a single-seed pilot is about $2-3; the 0.6B smoke on l4x1 about $1.
 """
 
 import argparse
@@ -41,10 +43,14 @@ def bundle_competition(root: Path) -> str:
         for filename in source_files:
             path = root / "competition" / filename
             archive.add(path, arcname=path.relative_to(root).as_posix())
-        # The stock image predates the kernel environment: ship the repo's module so the
-        # trainer can register it (train_kernel_vcv falls back to this copy).
+        # The stock image predates the kernel environment and its example configs: ship the
+        # repo's module (train_kernel_vcv falls back to this copy) and the recipes the
+        # bootstrap opens. Stock scripts/ and examples/ already exist at /workspace in the image.
         kernels = root / "halo" / "environments" / "tasks" / "coding" / "kernels.py"
         archive.add(kernels, arcname="competition/kernel_env_bundle.py")
+        for recipe in ("qwen3-4b-kernel-lora.yaml", "qwen3-4b-kernel-vcv.yaml"):
+            path = root / "examples" / "grpo" / "environmental" / "kernel" / recipe
+            archive.add(path, arcname=path.relative_to(root).as_posix())
     return base64.b64encode(stream.getvalue()).decode("ascii")
 
 
@@ -129,6 +135,7 @@ path.write_text(yaml.safe_dump(config))
 PY
   echo "starting seed={seed} alpha=$alpha"
   torchrun --nproc_per_node=1 -m competition.train_kernel_vcv examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml
+  export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
   python3 scripts/environments/inference/eval_env.py \\
     --env_type kernel \\
     --dataset competition/data/kernels/holdout.jsonl \\
@@ -136,8 +143,8 @@ PY
     --prompt_field prompt \\
     --context_fields case \\
     --env_kwargs "{{\\"cases_root\\": \\"competition/data/kernels\\", \\"sandbox_backend\\": \\"local\\", \\"grade_memory_mb\\": 8192}}" \\
-    --base_url http://localhost:30000/v1 \\
-    --model "/tmp/halo-kernel-s{seed}-alpha-$alpha/checkpoint-{args.steps}" \\
+    --base_url "$EVAL_URL" \\
+    --model {args.model} \\
     --num_examples {args.holdout}
 done"""
         for seed in seeds
