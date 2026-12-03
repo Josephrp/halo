@@ -55,12 +55,34 @@ def bundle_competition(root: Path) -> str:
     return base64.b64encode(stream.getvalue()).decode("ascii")
 
 
+def _base_eval_text(seed: int, args: argparse.Namespace) -> str:
+    """Bash that evals the untrained base model on this seed's holdout (before any training)."""
+    if not args.base_eval:
+        return ""
+    return f"""echo "=== seed {seed} base-model eval (before training) ==="
+export HALO_KERNEL_SEED="{seed}"
+export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
+python3 -m competition.eval_kernel \\
+  --env_type kernel \\
+  --dataset competition/data/kernels/holdout.jsonl \\
+  --split holdout \\
+  --prompt_field prompt \\
+  --context_fields case \\
+  --env_kwargs '{{"cases_root": "competition/data/kernels", "sandbox_backend": "local", "grade_memory_mb": 32768}}' \\
+  --base_url "$EVAL_URL" \\
+  --model {args.model} \\
+  --num_examples {args.holdout}
+"""
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seeds", default="731", help="comma-separated training seeds")
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
+    parser.add_argument("--base-eval", action="store_true",
+                        help="eval the untrained base model on each seed's holdout before training")
     parser.add_argument("--holdout-families", type=int, default=2,
                         help="workload families reserved exclusively for the holdout split")
     parser.add_argument("--max-tokens", type=int, default=1024)
@@ -118,7 +140,7 @@ def main() -> None:
         f"""echo "=== seed {seed} ==="
 python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}
 python3 -m competition.kernelgen --output competition/data/kernels --jsonl
-for alpha in 0 0.5; do
+{_base_eval_text(seed, args)}for alpha in 0 0.5; do
   export VCV_ALPHA="$alpha"
   export HALO_KERNEL_SEED="{seed}"
   python3 - <<PY
