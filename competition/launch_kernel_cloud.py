@@ -1,10 +1,13 @@
-"""Launch a matched alpha=0 vs alpha=0.5 kernel-VCV pilot on Hugging Face Jobs.
+"""Launch matched alpha=0 vs alpha=0.5 kernel-VCV pilots on Hugging Face Jobs, cost-optimized.
 
 Run from the repository root with a Jobs-only HF_TOKEN in the environment:
-    python -m competition.launch_kernel_cloud --seed 731 --steps 20 --train 64 --holdout 16
+    python -m competition.launch_kernel_cloud --smoke                      # ~$1 pipeline check
+    python -m competition.launch_kernel_cloud --seeds 731,732,733          # 3-seed matched run
 
-The trainer Job generates the procedural dataset, runs both RL arms against one
-SGLang server, and scores each on the held-out split with eval_env.
+One cheap rollout-server Job is shared by every seed and arm; one trainer Job loops
+over seeds x alphas sequentially. CUDA 13 needs SM80+, so T4 is never used: the
+smoke runs on l4x1 with Qwen3-0.6B, the real run on rtx-pro-6000 (trainer) +
+l4x1 (server).
 """
 
 import argparse
@@ -17,6 +20,10 @@ import uuid
 from pathlib import Path
 
 from huggingface_hub import run_job
+
+TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
+SMOKE_TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+SERVER_IMAGE = "public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0"
 
 
 def bundle_competition(root: Path) -> str:
@@ -42,66 +49,75 @@ def bundle_competition(root: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--seed", type=int, default=731)
-    parser.add_argument("--steps", type=int, default=20)
-    parser.add_argument("--train", type=int, default=64)
-    parser.add_argument("--holdout", type=int, default=16)
+    parser.add_argument("--seeds", default="731", help="comma-separated training seeds")
+    parser.add_argument("--steps", type=int, default=10)
+    parser.add_argument("--train", type=int, default=32)
+    parser.add_argument("--holdout", type=int, default=8)
+    parser.add_argument("--max-tokens", type=int, default=1024)
+    parser.add_argument("--model", default="Qwen/Qwen3-4B-Instruct-2507")
+    parser.add_argument("--trainer-flavor", default="rtx-pro-6000")
+    parser.add_argument("--server-flavor", default="l4x1")
+    parser.add_argument("--trainer-image", default=TRAINER_IMAGE)
+    parser.add_argument("--server-image", default=SERVER_IMAGE)
+    parser.add_argument("--timeout-minutes", type=int, default=360)
+    parser.add_argument("--smoke", action="store_true", help="tiny pipeline check: 0.6B model, l4x1, 2 steps")
     args = parser.parse_args()
-    if args.steps < 1 or args.train < 1 or args.holdout < 1:
-        parser.error("steps, train and holdout must be positive")
+    seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
+    if not seeds or args.steps < 1 or args.train < 1 or args.holdout < 1 or args.max_tokens < 64:
+        parser.error("invalid seeds/steps/train/holdout/max-tokens")
+    if args.smoke:
+        args.model = "Qwen/Qwen3-0.6B"
+        args.trainer_flavor = args.server_flavor = "l4x1"
+        args.trainer_image = SMOKE_TRAINER_IMAGE
+        args.steps, args.train, args.holdout, args.max_tokens = 2, 8, 4, 512
+        args.timeout_minutes = 90
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     token = os.environ["HF_TOKEN"]
     root = Path(__file__).resolve().parents[1]
     encoded = bundle_competition(root)
-    group = f"halo-kernel-vcv-s{args.seed}-{uuid.uuid4().hex[:8]}"
+    group = f"halo-kernel-vcv-{uuid.uuid4().hex[:8]}"
+    timeout = f"{args.timeout_minutes}m"
     server = run_job(
-        image="public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0",
+        image=args.server_image,
         command=[
-            "python3", "-m", "sglang.launch_server", "--model-path", "Qwen/Qwen3-4B-Instruct-2507",
+            "python3", "-m", "sglang.launch_server", "--model-path", args.model,
             "--host", "0.0.0.0", "--port", "30000", "--tp-size", "1",
             "--mem-fraction-static", "0.85", "--tool-call-parser", "qwen25", "--moe-runner-backend", "triton",
         ],
-        flavor="h200",
-        timeout="60m",
+        flavor=args.server_flavor,
+        timeout=timeout,
         name="halo-kernel-vcv-server",
         network_group=group,
         network_aliases=["sglang"],
         env={"NCCL_CUMEM_ENABLE": "1", "NCCL_IB_DISABLE": "1", "NCCL_NET": "Socket"},
         token=token,
     )
-    logging.info("Server Job: %s %s", server.id, server.url)
+    logging.info("Server Job: %s %s flavor=%s", server.id, server.url, args.server_flavor)
 
-    bootstrap = f"""set -euo pipefail
-cd /workspace
-printf '%s' '{encoded}' | base64 -d | tar -xz
-python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {args.seed}
+    seed_loop = "\n".join(
+        f"""echo "=== seed {seed} ==="
+python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed}
 python3 -m competition.kernelgen --output competition/data/kernels --jsonl
-for attempt in $(seq 1 120); do
-  if python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)' >/dev/null 2>&1; then
-    echo 'SGLang server is healthy'
-    break
-  fi
-  sleep 5
-done
-python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)'
 for alpha in 0 0.5; do
   export VCV_ALPHA="$alpha"
-  python3 - <<'PY'
+  python3 - <<PY
 import os
 from pathlib import Path
 import yaml
 path = Path('examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml')
 config = yaml.safe_load(path.read_text())
+config['model_name_or_path'] = '{args.model}'
 config['rollout_server_url'] = 'http://' + os.environ['HF_NETWORK_GROUP_PREFIX'] + 'sglang:30000'
+config['rollout_max_tokens'] = {args.max_tokens}
 config['max_steps'] = {args.steps}
 config['save_steps'] = {args.steps}
 config['save_strategy'] = 'steps'
-config['output_dir'] = '/tmp/halo-kernel-alpha-' + os.environ['VCV_ALPHA']
-config['seed'] = {args.seed}
-config['data_seed'] = {args.seed}
+config['output_dir'] = '/tmp/halo-kernel-s{seed}-alpha-' + os.environ['VCV_ALPHA']
+config['seed'] = {seed}
+config['data_seed'] = {seed}
 path.write_text(yaml.safe_dump(config))
 PY
-  echo "starting_alpha=$alpha"
+  echo "starting seed={seed} alpha=$alpha"
   torchrun --nproc_per_node=1 -m competition.train_kernel_vcv examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml
   python3 scripts/environments/inference/eval_env.py \\
     --env_type kernel \\
@@ -111,16 +127,30 @@ PY
     --context_fields case \\
     --env_kwargs "{{\\"cases_root\\": \\"competition/data/kernels\\", \\"sandbox_backend\\": \\"local\\", \\"grade_memory_mb\\": 8192}}" \\
     --base_url http://localhost:30000/v1 \\
-    --model /tmp/halo-kernel-alpha-$alpha/checkpoint-{args.steps} \\
+    --model "/tmp/halo-kernel-s{seed}-alpha-$alpha/checkpoint-{args.steps}" \\
     --num_examples {args.holdout}
+done"""
+        for seed in seeds
+    )
+    bootstrap = f"""set -euo pipefail
+cd /workspace
+printf '%s' '{encoded}' | base64 -d | tar -xz
+for attempt in $(seq 1 120); do
+  if python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)' >/dev/null 2>&1; then
+    echo 'SGLang server is healthy'
+    break
+  fi
+  sleep 5
 done
+python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)'
+{seed_loop}
 """
     trainer = run_job(
-        image="public.ecr.aws/whitecircle/halo:hopper-1.3.0",
+        image=args.trainer_image,
         command=["bash", "-lc", bootstrap],
-        flavor="h200",
-        timeout="60m",
-        name="halo-kernel-vcv-matched-pilot",
+        flavor=args.trainer_flavor,
+        timeout=timeout,
+        name="halo-kernel-vcv-matched",
         network_group=group,
         env={
             "NCCL_CUMEM_ENABLE": "1",
@@ -130,7 +160,7 @@ done
         },
         token=token,
     )
-    logging.info("Trainer Job: %s %s", trainer.id, trainer.url)
+    logging.info("Trainer Job: %s %s flavor=%s seeds=%s", trainer.id, trainer.url, args.trainer_flavor, seeds)
 
 
 if __name__ == "__main__":
