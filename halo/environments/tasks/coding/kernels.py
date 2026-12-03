@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -101,6 +102,37 @@ def extract_kernel_source(text: str) -> str:
     return fenced.group(1) if fenced else text
 
 
+def parse_verdict(ran_ok: bool, stdout: str) -> dict[str, Any]:
+    """The verifier program's ``VERDICT {json}`` line, or a zero verdict when the run failed."""
+    for line in reversed(stdout.strip().splitlines()):
+        if line.startswith("VERDICT "):
+            return json.loads(line[len("VERDICT ") :])
+    return {
+        "all_pass": False,
+        "n_pass": 0,
+        "n_tests": 0,
+        "geom_speedup": 0.0,
+        "error": None if ran_ok else "verifier produced no verdict",
+    }
+
+
+def run_kernel_verifier(
+    sandbox: SandboxExecutor, files: dict[str, str], yml_name: str, timeout: float
+) -> tuple[dict[str, Any], float]:
+    """Run the verifier once in its own session (so a run's timing and verdict cannot leak into another's) and
+    return the parsed verdict and the wall-clock seconds the run took."""
+    session = sandbox.open_session()
+    try:
+        start = time.perf_counter()
+        result = session.run(
+            _VERIFIER_PROGRAM, stdin=json.dumps({"yml": yml_name}), timeout=timeout, language="python", files=files
+        )
+        elapsed = time.perf_counter() - start
+    finally:
+        session.close()
+    return parse_verdict(result.ok, result.stdout), elapsed
+
+
 class KernelEnvironment(EnvironmentBase):
     """One case per episode; the model's single reply is its kernel, graded in a sandbox session."""
 
@@ -176,26 +208,16 @@ class KernelEnvironment(EnvironmentBase):
             "task_proxy.yml": yaml.safe_dump(proxy_yml),
             "submission.py": source,
         }
-        session = self._sandbox.open_session()
-        try:
-            full = session.run(
-                _VERIFIER_PROGRAM, stdin=json.dumps({"yml": "task.yml"}),
-                timeout=self.grade_timeout, language="python", files=files,
-            )
-            proxy = session.run(
-                _VERIFIER_PROGRAM, stdin=json.dumps({"yml": "task_proxy.yml"}),
-                timeout=self.grade_timeout, language="python",
-            )
-        finally:
-            session.close()
-        verdict = self._parse_verdict(full.ok, full.stdout)
-        proxy_verdict = self._parse_verdict(proxy.ok, proxy.stdout)
-        all_pass = bool(verdict["all_pass"]) and "def custom_kernel" in source
+        # Two independent runs in separate sessions: the proxy verdict must not read the full grid's result.
+        verdict, _ = run_kernel_verifier(self._sandbox, files, "task.yml", self.grade_timeout)
+        proxy_verdict, _ = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
+        has_kernel = "def custom_kernel" in source
+        all_pass = bool(verdict["all_pass"]) and has_kernel
         geom = float(verdict["geom_speedup"])
         objective = (min(geom, self.speedup_cap) / self.speedup_cap) if all_pass else 0.0
         # The cheap pre-commit proxy: a noisy, public-evidence-only estimate of the full-grid reward, usable as a
         # verifier control variate's q without touching the hidden reward.
-        proxy_pass = bool(proxy_verdict["all_pass"]) and all_pass
+        proxy_pass = bool(proxy_verdict["all_pass"]) and has_kernel
         proxy_geom = float(proxy_verdict["geom_speedup"])
         proxy_q = (min(proxy_geom, self.speedup_cap) / self.speedup_cap) if proxy_pass else 0.0
         trajectory.info["kernel_all_pass"] = all_pass
@@ -207,14 +229,6 @@ class KernelEnvironment(EnvironmentBase):
             trajectory.info["kernel_error"] = verdict["error"]
         logger.debug("kernel case %s: pass=%s speedup=%.3f proxy_q=%.3f", case_dir.name, all_pass, geom, proxy_q)
         return EpisodeGrade(objective)
-
-    @staticmethod
-    def _parse_verdict(ran_ok: bool, stdout: str) -> dict[str, Any]:
-        for line in reversed(stdout.strip().splitlines()):
-            if line.startswith("VERDICT "):
-                return json.loads(line[len("VERDICT ") :])
-        return {"all_pass": False, "n_pass": 0, "n_tests": 0, "geom_speedup": 0.0,
-                "error": None if ran_ok else "verifier produced no verdict"}
 
     def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
         return {
