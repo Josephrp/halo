@@ -61,6 +61,8 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
+    parser.add_argument("--holdout-families", type=int, default=2,
+                        help="workload families reserved exclusively for the holdout split")
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--gens", type=int, default=2, help="num_generations per prompt (VCV needs >= 2)")
     parser.add_argument("--batch", type=int, default=2, help="per_device_train_batch_size")
@@ -114,10 +116,11 @@ def main() -> None:
 
     seed_loop = "\n".join(
         f"""echo "=== seed {seed} ==="
-python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed}
+python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}
 python3 -m competition.kernelgen --output competition/data/kernels --jsonl
 for alpha in 0 0.5; do
   export VCV_ALPHA="$alpha"
+  export HALO_KERNEL_SEED="$seed"
   python3 - <<PY
 import os
 from pathlib import Path
@@ -179,6 +182,9 @@ python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.enviro
             "NCCL_NET": "Socket",
             "NCCL_IB_DISABLE": "1",
             "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+            # One JSONL line per graded episode: prompt, completion, case, family, seed,
+            # both verdicts + errors, both wall times, repo commit, job id.
+            "HALO_KERNEL_TRACE": "/tmp/kernel_trace.jsonl",
         },
         token=token,
     )

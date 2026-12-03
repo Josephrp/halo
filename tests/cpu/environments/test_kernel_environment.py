@@ -1,5 +1,7 @@
 """The kernel environment grades a submitted kernel by hidden tests and speedup in a sandbox."""
 
+import json
+
 import pytest
 
 from competition.kernelgen import generate_case
@@ -34,7 +36,39 @@ def test_kernel_episode_grades_reference_submission(tmp_path):
     assert metrics["outcome/solve_rate"] == 1.0
     assert metrics["outcome/kernel_pass_frac"] == 1.0
     assert 0.0 < metrics["outcome/kernel_proxy_q"] <= 1.0
+    assert trajectory.info["kernel_full_seconds"] > 0.0
+    assert trajectory.info["kernel_proxy_seconds"] > 0.0
+    assert trajectory.info["kernel_proxy_pass_full_fail"] is False
     env.cleanup(episode_ids)
+
+
+@pytest.mark.cpu
+def test_episode_writes_a_rich_trace_line(tmp_path, monkeypatch):
+    trace = tmp_path / "trace.jsonl"
+    monkeypatch.setenv("HALO_KERNEL_TRACE", str(trace))
+    monkeypatch.setenv("HALO_KERNEL_SEED", "731")
+    case_dir = generate_case(tmp_path, "vec_add", "holdout0", seed=9, device="cpu", sizes=[64])
+    prompt = (case_dir / "prompt.txt").read_text(encoding="utf-8")
+    env = build_environment(
+        "kernel",
+        {"cases_root": str(tmp_path), "sandbox_backend": "local", "grade_timeout": 60.0},
+    )
+    episode_ids, _ = env.reset([prompt], [{"case": case_dir.name}])
+    code = (case_dir / "submission.py").read_text(encoding="utf-8")
+    env.step(episode_ids, [code])
+    env.cleanup(episode_ids)
+    (record,) = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+    assert record["seed"] == "731"
+    assert record["case"] == case_dir.name
+    assert record["family"] == "vec_add"
+    assert record["prompt"] == prompt
+    assert record["completion"] == code
+    assert "def custom_kernel" in record["source"]
+    assert record["verdict"]["all_pass"] is True
+    assert record["proxy_verdict"]["all_pass"] is True
+    assert record["full_seconds"] > 0.0 and record["proxy_seconds"] > 0.0
+    assert record["proxy_pass_full_fail"] is False
+    assert "commit" in record and "job_id" in record and "ts" in record
 
 
 @pytest.mark.cpu

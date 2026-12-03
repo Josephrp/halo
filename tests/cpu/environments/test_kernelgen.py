@@ -20,11 +20,16 @@ def test_generator_is_deterministic(tmp_path):
 
 
 @pytest.mark.cpu
-def test_splits_are_disjoint_and_cover_every_problem(tmp_path):
-    manifest = generate_dataset(tmp_path, "cpu", train=10, holdout=5, sizes=[64], seed=1)
+def test_splits_are_disjoint_and_holdout_families_are_exclusive(tmp_path):
+    manifest = generate_dataset(tmp_path, "cpu", train=10, holdout=5, sizes=[64], seed=1, holdout_families=2)
     assert not set(manifest["train"]) & set(manifest["holdout"])
-    problems_seen = {case.rsplit("_", 1)[0] for case in manifest["train"]}
-    assert problems_seen == set(PROBLEMS)
+    train_families = {case.rsplit("_", 1)[0] for case in manifest["train"]}
+    holdout_families = {case.rsplit("_", 1)[0] for case in manifest["holdout"]}
+    # Whole workload families stay out of the calibration (train) set.
+    assert not train_families & holdout_families
+    assert holdout_families == set(manifest["families"]["holdout"])
+    assert train_families == set(manifest["families"]["train"])
+    assert train_families | holdout_families == set(PROBLEMS)
 
 
 @pytest.mark.cpu

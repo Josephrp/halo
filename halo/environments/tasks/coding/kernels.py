@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -133,6 +134,43 @@ def run_kernel_verifier(
     return parse_verdict(result.ok, result.stdout), elapsed
 
 
+_COMMIT_CACHE: str | None = None
+
+
+def _repo_commit() -> str:
+    """The checkout's HEAD commit, for trace records; '' when git is unavailable."""
+    global _COMMIT_CACHE
+    if _COMMIT_CACHE is None:
+        try:
+            _COMMIT_CACHE = subprocess.run(
+                ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=True
+            ).stdout.strip()
+        except Exception:
+            _COMMIT_CACHE = ""
+    return _COMMIT_CACHE
+
+
+def append_kernel_trace(record: dict[str, Any]) -> None:
+    """Append one graded-episode trace line to $HALO_KERNEL_TRACE (JSONL), if set.
+
+    The record carries everything needed to audit a rollout later: the prompt, the raw
+    completion and extracted kernel source, the case and its workload family, the seed,
+    both verifier verdicts (full and proxy) with their errors, both wall-clock times, the
+    repo commit and the HF job id.
+    """
+    path = env_str("HALO_KERNEL_TRACE")
+    if not path:
+        return
+    record = {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "job_id": env_str("HF_JOB_ID") or "",
+        "commit": _repo_commit(),
+        **record,
+    }
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, sort_keys=True) + "\n")
+
+
 class KernelEnvironment(EnvironmentBase):
     """One case per episode; the model's single reply is its kernel, graded in a sandbox session."""
 
@@ -209,8 +247,8 @@ class KernelEnvironment(EnvironmentBase):
             "submission.py": source,
         }
         # Two independent runs in separate sessions: the proxy verdict must not read the full grid's result.
-        verdict, _ = run_kernel_verifier(self._sandbox, files, "task.yml", self.grade_timeout)
-        proxy_verdict, _ = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
+        verdict, full_seconds = run_kernel_verifier(self._sandbox, files, "task.yml", self.grade_timeout)
+        proxy_verdict, proxy_seconds = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
         has_kernel = "def custom_kernel" in source
         all_pass = bool(verdict["all_pass"]) and has_kernel
         geom = float(verdict["geom_speedup"])
@@ -220,14 +258,37 @@ class KernelEnvironment(EnvironmentBase):
         proxy_pass = bool(proxy_verdict["all_pass"]) and has_kernel
         proxy_geom = float(proxy_verdict["geom_speedup"])
         proxy_q = (min(proxy_geom, self.speedup_cap) / self.speedup_cap) if proxy_pass else 0.0
+        proxy_pass_full_fail = bool(proxy_pass and not all_pass)
         trajectory.info["kernel_all_pass"] = all_pass
         trajectory.info["kernel_speedup"] = geom
         trajectory.info["kernel_proxy_q"] = proxy_q
+        trajectory.info["kernel_proxy_pass"] = proxy_pass
         trajectory.info["kernel_n_pass"] = verdict["n_pass"]
         trajectory.info["kernel_n_tests"] = verdict["n_tests"]
+        trajectory.info["kernel_full_seconds"] = full_seconds
+        trajectory.info["kernel_proxy_seconds"] = proxy_seconds
+        trajectory.info["kernel_proxy_pass_full_fail"] = proxy_pass_full_fail
         if verdict["error"]:
             trajectory.info["kernel_error"] = verdict["error"]
+        if proxy_verdict["error"]:
+            trajectory.info["kernel_proxy_error"] = proxy_verdict["error"]
         logger.debug("kernel case %s: pass=%s speedup=%.3f proxy_q=%.3f", case_dir.name, all_pass, geom, proxy_q)
+        append_kernel_trace(
+            {
+                "seed": env_str("HALO_KERNEL_SEED") or "",
+                "case": case_dir.name,
+                # Case dirs are named "<problem>_<split><i>"; problem names contain underscores.
+                "family": case_dir.name.rsplit("_", 1)[0],
+                "prompt": next(m.content for m in trajectory.messages if m.role == "user"),
+                "completion": trajectory.last_assistant_message().content,
+                "source": source,
+                "verdict": verdict,
+                "proxy_verdict": proxy_verdict,
+                "full_seconds": full_seconds,
+                "proxy_seconds": proxy_seconds,
+                "proxy_pass_full_fail": proxy_pass_full_fail,
+            }
+        )
         return EpisodeGrade(objective)
 
     def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
@@ -238,5 +299,8 @@ class KernelEnvironment(EnvironmentBase):
             "outcome/kernel_proxy_q": float(trajectory.info.get("kernel_proxy_q", 0.0)),
             "outcome/kernel_pass_frac": float(trajectory.info.get("kernel_n_pass", 0)) / max(
                 1, int(trajectory.info.get("kernel_n_tests", 1))
+            ),
+            "outcome/kernel_proxy_pass_full_fail_frac": float(
+                trajectory.info.get("kernel_proxy_pass_full_fail", False)
             ),
         }

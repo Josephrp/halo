@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -151,14 +152,32 @@ def generate_case(root: Path, problem: str, case_id: str, seed: int, device: str
     return case_dir
 
 
-def generate_dataset(output: Path, device: str, train: int, holdout: int, sizes: list[int], seed: int = 0) -> dict:
-    """Mint disjoint train/holdout cases; return the manifest."""
+def generate_dataset(
+    output: Path,
+    device: str,
+    train: int,
+    holdout: int,
+    sizes: list[int],
+    seed: int = 0,
+    holdout_families: int = 2,
+) -> dict:
+    """Mint train/holdout cases; return the manifest.
+
+    Whole workload families are disjoint across splits: holdout cases come only from
+    ``holdout_families`` problem kinds that never appear in train, so a held-out score
+    measures generalization to an unseen workload family, not recall of a seen one.
+    """
     output.mkdir(parents=True, exist_ok=True)
     problems = list(PROBLEMS)
-    manifest = {"train": [], "holdout": []}
+    random.Random(seed).shuffle(problems)
+    if not 0 < holdout_families < len(problems):
+        raise ValueError(f"holdout_families must be in 1..{len(problems) - 1}, got {holdout_families}")
+    split_problems = {"train": problems[holdout_families:], "holdout": problems[:holdout_families]}
+    manifest: dict = {"train": [], "holdout": [], "families": split_problems}
     for split, count, base in (("train", train, 100_000 + seed), ("holdout", holdout, 900_000 + seed)):
+        probs = split_problems[split]
         for i in range(count):
-            case_dir = generate_case(output, problems[i % len(problems)], f"{split}{i}", base + i, device, sizes)
+            case_dir = generate_case(output, probs[i % len(probs)], f"{split}{i}", base + i, device, sizes)
             manifest[split].append(str(case_dir.relative_to(output)))
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
@@ -184,6 +203,12 @@ def main() -> None:
     parser.add_argument("--holdout", type=int, default=16)
     parser.add_argument("--sizes", type=int, nargs="+", default=[64, 256, 1024, 4096])
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--holdout-families",
+        type=int,
+        default=2,
+        help="how many workload families are reserved exclusively for the holdout split",
+    )
     parser.add_argument("--jsonl", action="store_true", help="only write <split>.jsonl rows from an existing manifest")
     args = parser.parse_args()
     if args.train < 1 or args.holdout < 1:
@@ -193,8 +218,13 @@ def main() -> None:
             rows = write_jsonl(args.output, split, args.output / f"{split}.jsonl")
             sys.stdout.write(f"wrote {rows} {split} rows to {args.output / (split + '.jsonl')}\n")
         return
-    manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.sizes, args.seed)
-    sys.stdout.write(f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout cases in {args.output}\n")
+    manifest = generate_dataset(
+        args.output, args.device, args.train, args.holdout, args.sizes, args.seed, args.holdout_families
+    )
+    sys.stdout.write(
+        f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout cases "
+        f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}\n"
+    )
 
 
 if __name__ == "__main__":
