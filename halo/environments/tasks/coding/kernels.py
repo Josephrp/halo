@@ -151,7 +151,7 @@ def _repo_commit() -> str:
 
 
 def append_kernel_trace(record: dict[str, Any]) -> None:
-    """Append one graded-episode trace line to $HALO_KERNEL_TRACE (JSONL), if set.
+    """Log one graded-episode trace line and append it to $HALO_KERNEL_TRACE (JSONL), if set.
 
     The record carries everything needed to audit a rollout later: the prompt, the raw
     completion and extracted kernel source, the case and its workload family, the seed,
@@ -159,16 +159,19 @@ def append_kernel_trace(record: dict[str, Any]) -> None:
     repo commit and the HF job id.
     """
     path = env_str("HALO_KERNEL_TRACE")
-    if not path:
-        return
     record = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "job_id": env_str("HF_JOB_ID") or "",
         "commit": _repo_commit(),
         **record,
     }
-    with open(path, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(record, sort_keys=True) + "\n")
+    line = json.dumps(record, sort_keys=True)
+    # The job's /tmp dies with the container, so the trace also goes to stdout, which the
+    # Jobs logs endpoint retains.
+    logger.info("KERNEL_TRACE %s", line)
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(line + "\n")
 
 
 class KernelEnvironment(EnvironmentBase):
