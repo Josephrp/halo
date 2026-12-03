@@ -184,7 +184,7 @@ class KernelEnvironment(EnvironmentBase):
         cases_root: str,
         sandbox_backend: str | None = None,
         grade_timeout: float = 120.0,
-        grade_memory_mb: int = 8192,
+        grade_memory_mb: int = 32768,
         speedup_cap: float = 4.0,
         proxy_tests: int = 1,
         **kwargs: Any,

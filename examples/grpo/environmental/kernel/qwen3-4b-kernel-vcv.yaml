@@ -9,7 +9,7 @@ environment_kwargs:
   cases_root: competition/data/kernels
   sandbox_backend: local
   grade_timeout: 120
-  grade_memory_mb: 8192
+  grade_memory_mb: 32768
   speedup_cap: 4.0
   proxy_tests: 1
 rewards:

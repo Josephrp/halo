@@ -32,7 +32,7 @@ full reward usable as a verifier control variate's q. Metrics: `outcome/solve_ra
 | `cases_root` | required | Directory holding case directories and `manifest.json` |
 | `sandbox_backend` | `HALO_SANDBOX_BACKEND` / `local` | Sandbox executor that runs the verifier; `modal`/`baseten` put grading on partner microVMs |
 | `grade_timeout` | `120` | Seconds each verifier run may take in the sandbox |
-| `grade_memory_mb` | `8192` | Address-space cap for the local/bubblewrap sandbox (the verifier imports torch) |
+| `grade_memory_mb` | `32768` | Address-space cap for the local/bubblewrap sandbox (the verifier imports torch; on a 96 GB Blackwell the CUDA context reserves more VA than 8 GB) |
 | `speedup_cap` | `4.0` | Geometric-mean speedup that maps to full reward |
 | `proxy_tests` | `1` | Tests the cheap proxy grade runs, for `kernel_proxy_q` |
 

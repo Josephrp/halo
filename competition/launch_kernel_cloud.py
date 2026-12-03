@@ -150,7 +150,7 @@ PY
     --split holdout \\
     --prompt_field prompt \\
     --context_fields case \\
-    --env_kwargs "{{\\"cases_root\\": \\"competition/data/kernels\\", \\"sandbox_backend\\": \\"local\\", \\"grade_memory_mb\\": 8192}}" \\
+    --env_kwargs "{{\\"cases_root\\": \\"competition/data/kernels\\", \\"sandbox_backend\\": \\"local\\", \\"grade_memory_mb\\": 32768}}" \\
     --base_url "$EVAL_URL" \\
     --model {args.model} \\
     --num_examples {args.holdout}

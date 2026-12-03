@@ -42,7 +42,7 @@ def main() -> None:
     args = parser.parse_args()
 
     root = Path(tempfile.mkdtemp(prefix="kernel-bench-"))
-    sandbox = build_sandbox(args.sandbox_backend, memory_limit_mb=8192)
+    sandbox = build_sandbox(args.sandbox_backend, memory_limit_mb=32768)
     rows = []
     for i in range(args.cases):
         case_dir = generate_case(root, ["vec_add", "matmul_small", "softmax_rows"][i % 3], f"bench{i}",
