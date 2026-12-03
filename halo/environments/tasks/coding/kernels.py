@@ -1,0 +1,202 @@
+"""Kernel-writing task environment: a case directory is graded by hidden tests plus a speedup vs the reference."""
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any
+
+from halo.config_validation import require_finite
+from halo.env import env_str
+from halo.environments.environment_base import EnvironmentBase
+from halo.environments.episodes.episode_keys import COMPLETED_KEY, SOLVE_RATE_KEY
+from halo.environments.episodes.episode_scoring import EpisodeGrade
+from halo.environments.episodes.messages import StepOutcome, Trajectory, task_prompt
+from halo.environments.sandbox.base import SandboxExecutor
+from halo.environments.sandbox.factory import build_sandbox, warn_if_unisolated
+
+logger = logging.getLogger(__name__)
+
+SYSTEM_PROMPT = (
+    "You are a GPU kernel engineer. The user describes a PyTorch workload and its reference implementation. "
+    "Reply with one Python file defining `custom_kernel(data)` that returns the correct output, faster than the "
+    "reference. No tests, no explanation, no markdown fences."
+)
+
+_CODE_FENCE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL)
+
+# Runs inside the episode's sandbox next to reference.py / submission.py / task.yml (the script dir is on sys.path).
+_VERIFIER_PROGRAM = '''import importlib.util
+import json
+import math
+import time
+
+import torch
+import yaml
+
+with open("task.yml") as f:
+    task = yaml.safe_load(f)
+
+
+def load(name, filename):
+    spec = importlib.util.spec_from_file_location(name, filename)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+reference = load("reference", "reference.py")
+try:
+    submission = load("submission", "submission.py")
+    load_error = None
+except Exception as exc:
+    submission = None
+    load_error = f"{type(exc).__name__}: {exc}"
+
+
+def timed(fn, data, warmup=1, iters=3):
+    for _ in range(warmup):
+        fn(data)
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    start = time.perf_counter()
+    for _ in range(iters):
+        fn(data)
+    if torch.cuda.is_available():
+        torch.cuda.synchronize()
+    return (time.perf_counter() - start) / iters
+
+
+verdict = {"all_pass": False, "n_pass": 0, "n_tests": len(task["tests"]), "geom_speedup": 0.0, "error": load_error}
+if submission is not None:
+    passed = 0
+    for test in task["tests"]:
+        try:
+            if reference.check_implementation(submission.custom_kernel, test):
+                passed += 1
+        except Exception:
+            pass
+    speedups = []
+    for bench in task["benchmarks"]:
+        try:
+            data = reference.generate_input(**bench)
+            ref_t = timed(reference.ref_kernel, data)
+            sub_t = timed(submission.custom_kernel, data)
+            speedups.append(ref_t / max(sub_t, 1e-12))
+        except Exception:
+            speedups.append(0.0)
+    geom = math.exp(sum(math.log(max(s, 1e-12)) for s in speedups) / len(speedups)) if speedups else 0.0
+    verdict.update(all_pass=passed == len(task["tests"]), n_pass=passed, geom_speedup=geom)
+print("VERDICT " + json.dumps(verdict))
+'''
+
+
+def extract_kernel_source(text: str) -> str:
+    """The submitted program: the first fenced block when the reply carries one, else the whole reply."""
+    fenced = _CODE_FENCE.search(text)
+    return fenced.group(1) if fenced else text
+
+
+class KernelEnvironment(EnvironmentBase):
+    """One case per episode; the model's single reply is its kernel, graded in a sandbox session."""
+
+    DEFAULT_MAX_TURNS = 1
+
+    def __init__(
+        self,
+        cases_root: str,
+        sandbox_backend: str | None = None,
+        grade_timeout: float = 120.0,
+        grade_memory_mb: int = 8192,
+        speedup_cap: float = 4.0,
+        **kwargs: Any,
+    ) -> None:
+        if not isinstance(cases_root, str) or not cases_root:
+            raise ValueError("cases_root must be a nonempty path string")
+        require_finite("KernelEnvironment", gt=0, grade_timeout=grade_timeout)
+        require_finite("KernelEnvironment", gt=0, speedup_cap=speedup_cap)
+        if not isinstance(grade_memory_mb, int) or grade_memory_mb < 1024:
+            raise ValueError("grade_memory_mb must be an integer of at least 1024 (the verifier imports torch)")
+        self.cases_root = Path(cases_root)
+        self.grade_timeout = grade_timeout
+        self.speedup_cap = speedup_cap
+        # The local backends cap the program's address space; the verifier imports torch, which needs gigabytes.
+        backend_name = (sandbox_backend or env_str("HALO_SANDBOX_BACKEND") or "local").lower()
+        sandbox_kwargs: dict[str, Any] = (
+            {"memory_limit_mb": grade_memory_mb} if backend_name in ("local", "bubblewrap") else {}
+        )
+        self._sandbox: SandboxExecutor = build_sandbox(sandbox_backend, **sandbox_kwargs)
+        warn_if_unisolated(self._sandbox, type(self).__name__)
+        super().__init__(**kwargs)
+
+    def _case_dir(self, context: dict[str, Any] | None) -> Path:
+        case = (context or {}).get("case")
+        if not isinstance(case, str) or not case:
+            raise ValueError("kernel rows require a 'case' context field naming a case directory under cases_root")
+        case_dir = (self.cases_root / case).resolve()
+        if self.cases_root.resolve() not in case_dir.parents:
+            raise ValueError(f"case {case!r} escapes cases_root")
+        if not (case_dir / "task.yml").is_file():
+            raise ValueError(f"case directory {case_dir} has no task.yml")
+        return case_dir
+
+    def _reset_single(self, prompt: str | list[dict[str, str]], context: dict[str, Any] | None = None) -> Trajectory:
+        case_dir = self._case_dir(context)
+        expected = (case_dir / "prompt.txt").read_text(encoding="utf-8")
+        if task_prompt(prompt) != expected:
+            raise ValueError("kernel prompt differs from the prompt.txt generated for its case")
+        return self._init_trajectory(
+            prompt,
+            context,
+            system_prompt=SYSTEM_PROMPT,
+            extra_info={"case_dir": str(case_dir)},
+        )
+
+    def _step_single(self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None) -> StepOutcome:
+        trajectory.info[COMPLETED_KEY] = True
+        return StepOutcome(trajectory, 0.0, True, False, {})
+
+    def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
+        case_dir = Path(trajectory.info["case_dir"])
+        source = extract_kernel_source(trajectory.last_assistant_message().content)
+        files = {
+            "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
+            "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
+            "task.yml": (case_dir / "task.yml").read_text(encoding="utf-8"),
+            "submission.py": source,
+        }
+        session = self._sandbox.open_session()
+        try:
+            result = session.run(_VERIFIER_PROGRAM, timeout=self.grade_timeout, language="python", files=files)
+        finally:
+            session.close()
+        verdict = self._parse_verdict(result.ok, result.stdout)
+        all_pass = bool(verdict["all_pass"]) and "def custom_kernel" in source
+        geom = float(verdict["geom_speedup"])
+        objective = (min(geom, self.speedup_cap) / self.speedup_cap) if all_pass else 0.0
+        trajectory.info["kernel_all_pass"] = all_pass
+        trajectory.info["kernel_speedup"] = geom
+        trajectory.info["kernel_n_pass"] = verdict["n_pass"]
+        trajectory.info["kernel_n_tests"] = verdict["n_tests"]
+        if verdict["error"]:
+            trajectory.info["kernel_error"] = verdict["error"]
+        logger.debug("kernel case %s: pass=%s speedup=%.3f", case_dir.name, all_pass, geom)
+        return EpisodeGrade(objective)
+
+    @staticmethod
+    def _parse_verdict(ran_ok: bool, stdout: str) -> dict[str, Any]:
+        for line in reversed(stdout.strip().splitlines()):
+            if line.startswith("VERDICT "):
+                return json.loads(line[len("VERDICT ") :])
+        return {"all_pass": False, "n_pass": 0, "n_tests": 0, "geom_speedup": 0.0,
+                "error": None if ran_ok else "verifier produced no verdict"}
+
+    def rollout_metrics(self, trajectory: Trajectory) -> dict[str, float]:
+        return {
+            **super().rollout_metrics(trajectory),
+            SOLVE_RATE_KEY: float(trajectory.info.get("kernel_all_pass", False)),
+            "outcome/kernel_speedup": float(trajectory.info.get("kernel_speedup", 0.0)),
+            "outcome/kernel_pass_frac": float(trajectory.info.get("kernel_n_pass", 0)) / max(
+                1, int(trajectory.info.get("kernel_n_tests", 1))
+            ),
+        }
