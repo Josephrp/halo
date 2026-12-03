@@ -120,7 +120,7 @@ python3 -m competition.kernelgen --output competition/data/kernels --device cuda
 python3 -m competition.kernelgen --output competition/data/kernels --jsonl
 for alpha in 0 0.5; do
   export VCV_ALPHA="$alpha"
-  export HALO_KERNEL_SEED="$seed"
+  export HALO_KERNEL_SEED="{seed}"
   python3 - <<PY
 import os
 from pathlib import Path
