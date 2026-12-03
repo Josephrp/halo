@@ -21,8 +21,9 @@ from pathlib import Path
 
 from huggingface_hub import run_job
 
-TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
-SMOKE_TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+# The trainer runs the hopper image (FA2 fallback) so it also fits Ada/Ampere GPUs (l40sx1, a100).
+TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:hopper-1.3.0"
+SMOKE_TRAINER_IMAGE = TRAINER_IMAGE
 SERVER_IMAGE = "public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0"
 
 
@@ -54,8 +55,12 @@ def main() -> None:
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
     parser.add_argument("--max-tokens", type=int, default=1024)
+    parser.add_argument("--gens", type=int, default=2, help="num_generations per prompt (VCV needs >= 2)")
+    parser.add_argument("--batch", type=int, default=2, help="per_device_train_batch_size")
     parser.add_argument("--model", default="Qwen/Qwen3-4B-Instruct-2507")
-    parser.add_argument("--trainer-flavor", default="rtx-pro-6000")
+    parser.add_argument("--trainer-flavor", default="l40sx1",
+                        help="l40sx1 (48GB) is the cost optimum for 4B bf16 LoRA: cheaper per hour than "
+                             "A100/H200 and 2x faster than L4, and Jobs bill by the minute of wall time")
     parser.add_argument("--server-flavor", default="l4x1")
     parser.add_argument("--trainer-image", default=TRAINER_IMAGE)
     parser.add_argument("--server-image", default=SERVER_IMAGE)
@@ -71,6 +76,8 @@ def main() -> None:
         args.trainer_image = SMOKE_TRAINER_IMAGE
         args.steps, args.train, args.holdout, args.max_tokens = 2, 8, 4, 512
         args.timeout_minutes = 90
+    if args.gens < 2:
+        parser.error("VCV needs num_generations >= 2")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     token = os.environ["HF_TOKEN"]
     root = Path(__file__).resolve().parents[1]
@@ -109,6 +116,9 @@ config = yaml.safe_load(path.read_text())
 config['model_name_or_path'] = '{args.model}'
 config['rollout_server_url'] = 'http://' + os.environ['HF_NETWORK_GROUP_PREFIX'] + 'sglang:30000'
 config['rollout_max_tokens'] = {args.max_tokens}
+config['num_generations'] = {args.gens}
+config['per_device_train_batch_size'] = {args.batch}
+config['per_device_eval_batch_size'] = {args.batch}
 config['max_steps'] = {args.steps}
 config['save_steps'] = {args.steps}
 config['save_strategy'] = 'steps'
