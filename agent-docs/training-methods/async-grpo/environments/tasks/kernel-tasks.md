@@ -20,8 +20,10 @@ the reply carries one), writes it as `submission.py` beside the case files in a 
 runs a verifier that checks every hidden test with `check_implementation` and times the benchmark grid
 against the reference (geometric mean speedup). Reward is `all_pass * min(geom_speedup, speedup_cap) /
 speedup_cap`, so correctness gates everything and only then does speed pay. A submission that fails to
-import or defines no `custom_kernel` scores 0. Metrics: `outcome/solve_rate`, `outcome/kernel_speedup`,
-`outcome/kernel_pass_frac`.
+import or defines no `custom_kernel` scores 0. The environment also runs a cheap proxy grade (the first
+`proxy_tests` tests, one benchmark) and records `outcome/kernel_proxy_q`, a noisy pre-commit estimate of the
+full reward usable as a verifier control variate's q. Metrics: `outcome/solve_rate`, `outcome/kernel_speedup`,
+`outcome/kernel_pass_frac`, `outcome/kernel_proxy_q`.
 
 ## Configuration
 
@@ -29,8 +31,10 @@ import or defines no `custom_kernel` scores 0. Metrics: `outcome/solve_rate`, `o
 |---|---|---|
 | `cases_root` | required | Directory holding case directories and `manifest.json` |
 | `sandbox_backend` | `HALO_SANDBOX_BACKEND` / `local` | Sandbox executor that runs the verifier; `modal`/`baseten` put grading on partner microVMs |
-| `grade_timeout` | `120` | Seconds the verifier may run in the sandbox |
+| `grade_timeout` | `120` | Seconds each verifier run may take in the sandbox |
+| `grade_memory_mb` | `8192` | Address-space cap for the local/bubblewrap sandbox (the verifier imports torch) |
 | `speedup_cap` | `4.0` | Geometric-mean speedup that maps to full reward |
+| `proxy_tests` | `1` | Tests the cheap proxy grade runs, for `kernel_proxy_q` |
 
 The verifier imports torch inside the sandbox, so the sandbox image needs it (the Halo training image
 has it; a remote GPU backend runs grading on the GPU).

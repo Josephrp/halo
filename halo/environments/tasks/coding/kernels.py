@@ -6,6 +6,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from halo.config_validation import require_finite
 from halo.env import env_str
 from halo.environments.environment_base import EnvironmentBase
@@ -25,16 +27,18 @@ SYSTEM_PROMPT = (
 
 _CODE_FENCE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL)
 
-# Runs inside the episode's sandbox next to reference.py / submission.py / task.yml (the script dir is on sys.path).
+# Runs inside the episode's sandbox next to reference.py / submission.py / the task yml files (the script dir is on
+# sys.path). stdin selects which yml to grade: the full task.yml or task_proxy.yml (a cheap subset).
 _VERIFIER_PROGRAM = '''import importlib.util
 import json
 import math
+import sys
 import time
 
 import torch
 import yaml
 
-with open("task.yml") as f:
+with open(json.loads(sys.stdin.read())["yml"]) as f:
     task = yaml.safe_load(f)
 
 
@@ -109,6 +113,7 @@ class KernelEnvironment(EnvironmentBase):
         grade_timeout: float = 120.0,
         grade_memory_mb: int = 8192,
         speedup_cap: float = 4.0,
+        proxy_tests: int = 1,
         **kwargs: Any,
     ) -> None:
         if not isinstance(cases_root, str) or not cases_root:
@@ -117,9 +122,12 @@ class KernelEnvironment(EnvironmentBase):
         require_finite("KernelEnvironment", gt=0, speedup_cap=speedup_cap)
         if not isinstance(grade_memory_mb, int) or grade_memory_mb < 1024:
             raise ValueError("grade_memory_mb must be an integer of at least 1024 (the verifier imports torch)")
+        if not isinstance(proxy_tests, int) or proxy_tests < 1:
+            raise ValueError("proxy_tests must be a positive integer: the cheap pre-commit verifier's test count")
         self.cases_root = Path(cases_root)
         self.grade_timeout = grade_timeout
         self.speedup_cap = speedup_cap
+        self.proxy_tests = proxy_tests
         # The local backends cap the program's address space; the verifier imports torch, which needs gigabytes.
         backend_name = (sandbox_backend or env_str("HALO_SANDBOX_BACKEND") or "local").lower()
         sandbox_kwargs: dict[str, Any] = (
@@ -159,28 +167,45 @@ class KernelEnvironment(EnvironmentBase):
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         case_dir = Path(trajectory.info["case_dir"])
         source = extract_kernel_source(trajectory.last_assistant_message().content)
+        task_yml = yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
+        proxy_yml = dict(task_yml, tests=task_yml["tests"][: self.proxy_tests], benchmarks=task_yml["benchmarks"][:1])
         files = {
             "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
             "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
-            "task.yml": (case_dir / "task.yml").read_text(encoding="utf-8"),
+            "task.yml": yaml.safe_dump(task_yml),
+            "task_proxy.yml": yaml.safe_dump(proxy_yml),
             "submission.py": source,
         }
         session = self._sandbox.open_session()
         try:
-            result = session.run(_VERIFIER_PROGRAM, timeout=self.grade_timeout, language="python", files=files)
+            full = session.run(
+                _VERIFIER_PROGRAM, stdin=json.dumps({"yml": "task.yml"}),
+                timeout=self.grade_timeout, language="python", files=files,
+            )
+            proxy = session.run(
+                _VERIFIER_PROGRAM, stdin=json.dumps({"yml": "task_proxy.yml"}),
+                timeout=self.grade_timeout, language="python",
+            )
         finally:
             session.close()
-        verdict = self._parse_verdict(result.ok, result.stdout)
+        verdict = self._parse_verdict(full.ok, full.stdout)
+        proxy_verdict = self._parse_verdict(proxy.ok, proxy.stdout)
         all_pass = bool(verdict["all_pass"]) and "def custom_kernel" in source
         geom = float(verdict["geom_speedup"])
         objective = (min(geom, self.speedup_cap) / self.speedup_cap) if all_pass else 0.0
+        # The cheap pre-commit proxy: a noisy, public-evidence-only estimate of the full-grid reward, usable as a
+        # verifier control variate's q without touching the hidden reward.
+        proxy_pass = bool(proxy_verdict["all_pass"]) and all_pass
+        proxy_geom = float(proxy_verdict["geom_speedup"])
+        proxy_q = (min(proxy_geom, self.speedup_cap) / self.speedup_cap) if proxy_pass else 0.0
         trajectory.info["kernel_all_pass"] = all_pass
         trajectory.info["kernel_speedup"] = geom
+        trajectory.info["kernel_proxy_q"] = proxy_q
         trajectory.info["kernel_n_pass"] = verdict["n_pass"]
         trajectory.info["kernel_n_tests"] = verdict["n_tests"]
         if verdict["error"]:
             trajectory.info["kernel_error"] = verdict["error"]
-        logger.debug("kernel case %s: pass=%s speedup=%.3f", case_dir.name, all_pass, geom)
+        logger.debug("kernel case %s: pass=%s speedup=%.3f proxy_q=%.3f", case_dir.name, all_pass, geom, proxy_q)
         return EpisodeGrade(objective)
 
     @staticmethod
@@ -196,6 +221,7 @@ class KernelEnvironment(EnvironmentBase):
             **super().rollout_metrics(trajectory),
             SOLVE_RATE_KEY: float(trajectory.info.get("kernel_all_pass", False)),
             "outcome/kernel_speedup": float(trajectory.info.get("kernel_speedup", 0.0)),
+            "outcome/kernel_proxy_q": float(trajectory.info.get("kernel_proxy_q", 0.0)),
             "outcome/kernel_pass_frac": float(trajectory.info.get("kernel_n_pass", 0)) / max(
                 1, int(trajectory.info.get("kernel_n_tests", 1))
             ),

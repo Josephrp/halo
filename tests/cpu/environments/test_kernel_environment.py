@@ -33,6 +33,7 @@ def test_kernel_episode_grades_reference_submission(tmp_path):
     metrics = env.rollout_metrics(trajectory)
     assert metrics["outcome/solve_rate"] == 1.0
     assert metrics["outcome/kernel_pass_frac"] == 1.0
+    assert 0.0 < metrics["outcome/kernel_proxy_q"] <= 1.0
     env.cleanup(episode_ids)
 
 
