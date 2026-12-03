@@ -35,6 +35,7 @@ def bundle_competition(root: Path) -> str:
         "kernel_vcv.py",
         "kernel_vcv_trainer.py",
         "kernelgen.py",
+        "eval_kernel.py",
         "launch_kernel_cloud.py",
         "train_kernel_vcv.py",
     )
@@ -140,7 +141,7 @@ PY
   echo "starting seed={seed} alpha=$alpha"
   torchrun --nproc_per_node=1 -m competition.train_kernel_vcv examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml
   export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
-  python3 scripts/environments/inference/eval_env.py \\
+  python3 -m competition.eval_kernel \\
     --env_type kernel \\
     --dataset competition/data/kernels/holdout.jsonl \\
     --split holdout \\
