@@ -10,6 +10,7 @@ import io
 import logging
 import os
 import tarfile
+import uuid
 from pathlib import Path
 
 from huggingface_hub import run_job
@@ -43,7 +44,7 @@ def main() -> None:
     token = os.environ["HF_TOKEN"]
     root = Path(__file__).resolve().parents[1]
     encoded = bundle_competition(root)
-    group = "halo-vcv-matched-pilot-01"
+    group = f"halo-vcv-matched-{uuid.uuid4().hex[:8]}"
     server = run_job(
         image="public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0",
         command=[
