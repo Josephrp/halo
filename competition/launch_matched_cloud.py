@@ -5,6 +5,7 @@ The same trainer Job rebuilds one SFT warm-start and runs both RL arms in turn.
 The SGLang server is shared, but each trainer startup pushes its own initial weights.
 """
 
+import argparse
 import base64
 import io
 import logging
@@ -40,11 +41,17 @@ def bundle_competition(root: Path) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--seed", type=int, default=731)
+    parser.add_argument("--steps", type=int, default=20)
+    args = parser.parse_args()
+    if args.steps < 1:
+        parser.error("steps must be positive")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     token = os.environ["HF_TOKEN"]
     root = Path(__file__).resolve().parents[1]
     encoded = bundle_competition(root)
-    group = f"halo-vcv-matched-{uuid.uuid4().hex[:8]}"
+    group = f"halo-vcv-s{args.seed}-{uuid.uuid4().hex[:8]}"
     server = run_job(
         image="public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0",
         command=[
@@ -85,8 +92,8 @@ from pathlib import Path
 import yaml
 path = Path('competition/diagnostic_warmstart.yaml')
 config = yaml.safe_load(path.read_text())
-config['seed'] = 731
-config['data_seed'] = 731
+config['seed'] = {args.seed}
+config['data_seed'] = {args.seed}
 path.write_text(yaml.safe_dump(config))
 PY
 python3 scripts/training/sft.py competition/diagnostic_warmstart.yaml
@@ -121,19 +128,19 @@ path = Path('competition/diagnostic_baseline.yaml')
 config = yaml.safe_load(path.read_text())
 config['model_name_or_path'] = '/tmp/diagnostic-merged'
 config['rollout_server_url'] = 'http://' + os.environ['HF_NETWORK_GROUP_PREFIX'] + 'sglang:30000'
-config['max_steps'] = 20
-config['save_steps'] = 20
+config['max_steps'] = {args.steps}
+config['save_steps'] = {args.steps}
 config['save_strategy'] = 'steps'
 config['output_dir'] = '/tmp/halo-vcv-alpha-' + os.environ['VCV_ALPHA']
 config['rollout_actor_budget'] = 8
 config['dataloader_num_workers'] = 0
-config['seed'] = 731
-config['data_seed'] = 731
+config['seed'] = {args.seed}
+config['data_seed'] = {args.seed}
 path.write_text(yaml.safe_dump(config))
 PY
   echo "starting_alpha=$alpha"
   torchrun --nproc_per_node=1 -m competition.train_vcv competition/diagnostic_baseline.yaml
-  python3 -m competition.eval_diagnostic_checkpoint --model "/tmp/halo-vcv-alpha-$alpha/checkpoint-20" --label "alpha_$alpha" --count 128
+  python3 -m competition.eval_diagnostic_checkpoint --model "/tmp/halo-vcv-alpha-$alpha/checkpoint-{args.steps}" --label "alpha_$alpha" --count 128
 done
 """
     trainer = run_job(

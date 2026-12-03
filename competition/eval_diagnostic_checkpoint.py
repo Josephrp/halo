@@ -26,6 +26,7 @@ def main() -> None:
     model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=torch.bfloat16, device_map="auto")
     model.eval()
     successes = 0
+    outcomes = []
     invalid = 0
     actions: collections.Counter[str] = collections.Counter()
     with torch.inference_mode():
@@ -69,7 +70,9 @@ def main() -> None:
                             },
                         ]
                     )
-            successes += int(world.result().task_success)
+            success = int(world.result().task_success)
+            successes += success
+            outcomes.append(str(success))
             if (seed + 1) % 32 == 0:
                 sys.stdout.write(f"{args.label}: {seed + 1}/{args.count}, successes={successes}\n")
                 sys.stdout.flush()
@@ -83,6 +86,7 @@ def main() -> None:
                 "split": args.split,
                 "count": args.count,
                 "strict_success": successes,
+                "success_bits": "".join(outcomes),
                 "invalid_actions": invalid,
                 "action_counts": dict(actions),
             },

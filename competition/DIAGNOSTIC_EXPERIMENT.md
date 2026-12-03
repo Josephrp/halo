@@ -1,5 +1,11 @@
 # Diagnostic verifier control variate experiment
 
+## Matched cloud pilot, 2026-12-03
+
+The corrected 20-step pilot ran on a Hugging Face H200 trainer and separate H200 SGLang server. Both RL arms started from the same 200-step SFT warm-start, used seed 731, the same generated training cases, and the same 128 held-out cases. Greedy one-token action decoding yielded 56/128 strict recoveries for the warm-start, 54/128 for `alpha=0`, and 59/128 for `alpha=0.5`. The two RL checkpoints each made one invalid action. Trainer Job `6b1138df2568543f63df25cd` completed; server Job `6b1138df2568543f63df25ca` was canceled after evaluation. No Jobs remained running.
+
+Across the 20 logged rounds in each arm, `alpha=0` had 7 zero-gradient rounds, mean reward 0.3625, and mean degenerate-group fraction 0.35. `alpha=0.5` had 9 zero-gradient rounds, mean reward 0.425, and mean degenerate-group fraction 0.45. The sampler importance ratio reached 3.0 and 2.868 respectively, so the practical update is not a clean on-policy variance measurement. The observed five-case gain is too small and noisy to claim that the control variate works. Replicate across seeds and collect paired per-case outcomes before scaling.
+
 **Status (Dec 2):** the scaffold passed Ruff and its targeted tests in Halo's Hopper image. The full conventions
 suite passed after the one-token trainer extension (771 passed, four skipped, 4150 subtests); the SFT generator's
 targeted conventions and tests passed separately (21 passed, 28 subtests). A one-step stock environmental-GRPO
