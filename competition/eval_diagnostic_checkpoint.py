@@ -3,7 +3,7 @@
 import argparse
 import collections
 import json
-import logging
+import sys
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -13,7 +13,6 @@ from competition.diagnostic_world import DiagnosticEnv, suggested_evidence
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
     parser.add_argument("--label", required=True)
@@ -72,9 +71,10 @@ def main() -> None:
                     )
             successes += int(world.result().task_success)
             if (seed + 1) % 32 == 0:
-                logging.info("%s: %s/%s, successes=%s", args.label, seed + 1, args.count, successes)
+                sys.stdout.write(f"{args.label}: {seed + 1}/{args.count}, successes={successes}\n")
+                sys.stdout.flush()
 
-    logging.info(
+    sys.stdout.write(
         "diagnostic_eval "
         + json.dumps(
             {
@@ -87,8 +87,10 @@ def main() -> None:
                 "action_counts": dict(actions),
             },
             sort_keys=True,
-        ),
+        )
+        + "\n"
     )
+    sys.stdout.flush()
 
 
 if __name__ == "__main__":
