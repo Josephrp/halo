@@ -16,11 +16,25 @@ from huggingface_hub import run_job
 
 
 def bundle_competition(root: Path) -> str:
+    source_files = (
+        "__init__.py",
+        "diagnostic_baseline.yaml",
+        "diagnostic_environment.py",
+        "diagnostic_warmstart.yaml",
+        "diagnostic_world.py",
+        "eval_diagnostic_checkpoint.py",
+        "generate_diagnostic_data.py",
+        "generate_diagnostic_sft.py",
+        "launch_matched_cloud.py",
+        "train_vcv.py",
+        "vcv_trainer.py",
+        "verifier_control_variate.py",
+    )
     stream = io.BytesIO()
     with tarfile.open(fileobj=stream, mode="w:gz") as archive:
-        for path in sorted((root / "competition").rglob("*")):
-            if path.is_file() and "data" not in path.parts and "__pycache__" not in path.parts:
-                archive.add(path, arcname=path.relative_to(root).as_posix())
+        for filename in source_files:
+            path = root / "competition" / filename
+            archive.add(path, arcname=path.relative_to(root).as_posix())
     return base64.b64encode(stream.getvalue()).decode("ascii")
 
 
