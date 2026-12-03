@@ -71,14 +71,16 @@ def main() -> None:
     parser.add_argument("--trainer-image", default=TRAINER_IMAGE)
     parser.add_argument("--server-image", default=SERVER_IMAGE)
     parser.add_argument("--timeout-minutes", type=int, default=360)
-    parser.add_argument("--smoke", action="store_true", help="tiny pipeline check: 0.6B model, l4x1, 2 steps")
+    parser.add_argument("--smoke", action="store_true", help="tiny pipeline check: 0.6B model, 2 steps")
+    parser.add_argument("--smoke-gpu", default="rtx-pro-6000",
+                        help="flavor for the smoke jobs (rtx-pro-6000 is usually available; l4x1 often queues)")
     args = parser.parse_args()
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     if not seeds or args.steps < 1 or args.train < 1 or args.holdout < 1 or args.max_tokens < 64:
         parser.error("invalid seeds/steps/train/holdout/max-tokens")
     if args.smoke:
         args.model = "Qwen/Qwen3-0.6B"
-        args.trainer_flavor = args.server_flavor = "l4x1"
+        args.trainer_flavor = args.server_flavor = args.smoke_gpu
         args.trainer_image = SMOKE_TRAINER_IMAGE
         args.steps, args.train, args.holdout, args.max_tokens = 2, 8, 4, 512
         args.timeout_minutes = 90
