@@ -9,3 +9,8 @@
 - **Team workflow:** start from this private copy's `work` branch, use separate branches for parallel changes, keep data and checkpoints out of Git, and publish only during the final submission process. The lead coordinates the comparison and writeup.
 
 Start with [DIAGNOSTIC_EXPERIMENT.md](DIAGNOSTIC_EXPERIMENT.md) for method, measurements, caveats, and cloud Job IDs. The task and trainer live in `competition/diagnostic_world.py`, `competition/diagnostic_environment.py`, `competition/verifier_control_variate.py`, and `competition/vcv_trainer.py`.
+
+# Kernel-RL and weight-space tracks (Dec 4 plans)
+
+- [TRACK1_KERNEL_RL_PLAN.md](TRACK1_KERNEL_RL_PLAN.md) — verified-bootstrapped kernel RL on procedurally generated GPU-kernel tasks: teacher outputs are graded in the sandbox (full + proxy verifier) before becoming SFT data or verifier-calibration data; then SFT + short GRPO with run_fix, dense reward, harder held-out families, 3 matched seeds. Full pipeline, budget ($), tests, submission fields.
+- [TRACK2_WEIGHT_SPACE_PLAN.md](TRACK2_WEIGHT_SPACE_PLAN.md) — separate novelty track: synthesize-then-train weight-space edits / quantization configs (LittleBit-style) with a license gate, verified-config dataset, and a minutes-long judge-rerunnable eval (perplexity + memory + latency vs base).
