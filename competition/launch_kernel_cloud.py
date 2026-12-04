@@ -214,8 +214,9 @@ PY
   if [ -n "{upload_prefix}" ]; then
     python3 - <<PY
 import os
-from huggingface_hub import upload_folder
+from huggingface_hub import HfApi, upload_folder
 repo = "{upload_prefix}-s{seed}-a" + os.environ["VCV_ALPHA"].replace(".", "p")
+HfApi().create_repo(repo_id=repo, repo_type="model", exist_ok=True)
 upload_folder(folder_path="/tmp/halo-kernel-s{seed}-alpha-" + os.environ["VCV_ALPHA"], repo_id=repo, repo_type="model", commit_message="kernel VCV checkpoint seed={seed} alpha=" + os.environ["VCV_ALPHA"])
 print("uploaded to", repo)
 PY
