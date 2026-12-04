@@ -116,6 +116,18 @@ def main() -> None:
         parser.error("VCV needs num_generations >= 2")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     token = os.environ["HF_TOKEN"]
+    # Pre-flight (cost guard): refuse mismatches before any job exists, so a doomed
+    # launch never bills. Halo's per-arch images ship one arch's cubins only.
+    image_arch = {"hopper": {"h200"}, "blackwell": {"rtx-pro-6000"}}
+    tag = args.trainer_image.rsplit(":", 1)[-1]
+    for arch, flavors in image_arch.items():
+        if tag.startswith(arch) and args.trainer_flavor not in flavors:
+            parser.error(
+                f"trainer image tag {tag!r} ships {arch} cubins only; flavor {args.trainer_flavor!r} "
+                f"cannot run it (needs one of {sorted(flavors)})"
+            )
+    if args.server_flavor != args.trainer_flavor:
+        parser.error("HF network groups pin one flavor per group; use the same --server-flavor and --trainer-flavor")
     root = Path(__file__).resolve().parents[1]
     encoded = bundle_competition(root)
     group = f"halo-kernel-vcv-{uuid.uuid4().hex[:8]}"
@@ -191,6 +203,9 @@ done"""
         for seed in seeds
     )
     bootstrap = f"""set -euo pipefail
+# Cost guard: cancel the shared rollout server the moment this trainer job exits,
+# so it never idles on the bill after training.
+trap 'curl -s --max-time 30 -X POST -H "authorization: Bearer $HF_TOKEN" "https://huggingface.co/api/jobs/Tonic/$HALO_SERVER_JOB_ID/cancel" >/dev/null 2>&1 || true' EXIT
 cd /workspace
 printf '%s' '{encoded}' | base64 -d | tar -xz
 for attempt in $(seq 1 120); do
@@ -203,6 +218,17 @@ done
 python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)'
 {seed_loop}
 """
+    import shutil, subprocess, tempfile
+    bash = shutil.which("bash")
+    if bash:
+        try:
+            with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as fh:
+                fh.write(bootstrap)
+            proc = subprocess.run([bash, "-n", fh.name], capture_output=True, text=True)
+            if proc.returncode != 0:
+                parser.error("rendered trainer bootstrap fails bash -n: " + proc.stderr)
+        except OSError:
+            logging.warning("bash not executable from Python; skipping bootstrap syntax pre-flight")
     trainer = run_job(
         image=args.trainer_image,
         command=["bash", "-lc", bootstrap],
@@ -219,6 +245,7 @@ python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.enviro
             # both verdicts + errors, both wall times, repo commit, job id.
             "HALO_KERNEL_TRACE": "/tmp/kernel_trace.jsonl",
             "HF_TOKEN": token,
+            "HALO_SERVER_JOB_ID": server.id,
         },
         token=token,
     )
