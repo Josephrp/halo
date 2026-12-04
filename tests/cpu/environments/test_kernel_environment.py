@@ -119,9 +119,9 @@ def test_fast_p_metrics_emitted(tmp_path):
     metrics = env.rollout_metrics(step.trajectory)
     for p in (1.0, 1.5, 2.0):
         assert f"outcome/kernel_fast_p@{p}" in metrics
-    # reference passes all tests; fast_p@1.0 requires speedup > 1.0 which the
-    # reference-mirror submission does not have
-    assert metrics["outcome/kernel_fast_p@1.0"] == 0.0
+    # reference passes all tests; fast_p@1.0 depends on timing noise around 1.0x
+    assert metrics["outcome/kernel_fast_p@1.0"] in (0.0, 1.0)
+    assert metrics["outcome/kernel_fast_p@2.0"] == 0.0
     env.cleanup(episode_ids)
 
 

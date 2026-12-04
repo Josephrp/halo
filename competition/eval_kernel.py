@@ -18,7 +18,7 @@ except ImportError:  # stock image: use the bundled copy shipped next to this fi
 
 register_environment("kernel", lambda config: KernelEnvironment(**config), override=True)
 
-from scripts.environments.inference.eval_env import main
+from scripts.environments.inference.eval_env import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.argv[0] = "eval_env.py"
