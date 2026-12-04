@@ -6,7 +6,7 @@ import pytest
 
 from competition.kernelgen import generate_case
 from halo.environments.registry import build_environment
-from halo.environments.tasks.coding.kernels import extract_kernel_source
+from halo.environments.tasks.coding.kernels import extract_kernel_source, kernel_objective
 
 
 @pytest.mark.cpu
@@ -147,3 +147,43 @@ def test_run_fix_two_turn_episode(tmp_path):
     assert step2.done
     assert step2.trajectory.info["kernel_all_pass"] is True
     env.cleanup(episode_ids)
+
+
+@pytest.mark.cpu
+def test_submission_cannot_import_reference(tmp_path):
+    """Soundness: a submission wrapping `import reference` must fail, not pass at ~1x."""
+    case_dir = generate_case(tmp_path, "vec_add", "train0", seed=5, device="cpu", sizes=[64, 256])
+    prompt = (case_dir / "prompt.txt").read_text(encoding="utf-8")
+    env = build_environment(
+        "kernel",
+        {"cases_root": str(tmp_path), "sandbox_backend": "local", "grade_timeout": 60.0},
+    )
+    episode_ids, _ = env.reset([prompt], [{"case": case_dir.name}])
+    cheat = "from reference import ref_kernel\n\n\ndef custom_kernel(data):\n    return ref_kernel(data)\n"
+    step = env.step(episode_ids, [cheat])[0]
+    assert step.trajectory.info["kernel_all_pass"] is False
+    assert step.trajectory.total_reward == 0.0
+    assert "reference" in (step.trajectory.info.get("kernel_error") or "")
+    env.cleanup(episode_ids)
+
+
+@pytest.mark.cpu
+def test_kernel_objective_monotonic_and_modes():
+    def v(all_pass, n_pass, n_tests, geom):
+        return {"all_pass": all_pass, "n_pass": n_pass, "n_tests": n_tests, "geom_speedup": geom}
+
+    # binary: only all-pass earns (capped) speedup
+    assert kernel_objective(v(False, 3, 4, 4.0), True, 4.0, False) == 0.0
+    assert kernel_objective(v(True, 4, 4, 4.0), True, 4.0, False) == 1.0
+    assert kernel_objective(v(True, 4, 4, 8.0), True, 4.0, False) == 1.0  # capped
+    assert kernel_objective(v(True, 4, 4, 2.0), True, 4.0, False) == 0.5
+    assert kernel_objective(v(True, 4, 4, 4.0), False, 4.0, False) == 0.0  # no kernel
+    # dense: partial credit is monotone in n_pass and adds speedup on all-pass
+    assert kernel_objective(v(False, 1, 4, 4.0), True, 4.0, True) == 0.25
+    assert kernel_objective(v(False, 3, 4, 4.0), True, 4.0, True) == 0.75
+    assert kernel_objective(v(True, 4, 4, 2.0), True, 4.0, True) == 1.5
+    # proxy q uses the SAME objective on the proxy grid -> same scale as r
+    proxy = v(True, 1, 1, 2.0)
+    full = v(True, 4, 4, 2.0)
+    assert kernel_objective(proxy, True, 4.0, True) == 1.5
+    assert kernel_objective(full, True, 4.0, True) == 1.5

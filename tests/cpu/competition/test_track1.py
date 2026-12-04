@@ -1,10 +1,16 @@
-"""Track 1 levers: dense kernel reward, kernelgen2 shape scaling, teacher verification filters."""
+"""Track 1 levers: dense kernel reward, kernelgen2 shape scaling, teacher verification
+filters, and verifier correctness (shape checks, crash reporting)."""
 
+import json
 import random
+import subprocess
+import sys
+import types
 
+from competition.kernelgen import REFERENCE_TEMPLATE
 from competition.kernelgen2 import SPECS, _sample_params, generate_dataset
 from competition.teacher_gen import calibration_stats, verified_sft_rows
-from halo.environments.tasks.coding.kernels import kernel_objective
+from halo.environments.tasks.coding.kernels import _VERIFIER_PROGRAM, kernel_objective
 
 
 def _verdict(all_pass, n_pass, n_tests, geom=1.0):
@@ -70,3 +76,61 @@ def test_calibration_stats_agreement():
     assert fam["n"] == 2 and fam["agreement"] == 0.5
     assert fam["proxy_pass_full_fail_frac"] == 0.5
     assert abs(fam["proxy_time_saving"] - 0.7) < 1e-9
+
+
+def _make_reference(spec_fields: dict, device: str = "cpu"):
+    """Render the REFERENCE_TEMPLATE for a tiny spec and exec it (CPU)."""
+    sys.modules.setdefault("task", types.SimpleNamespace(input_t=tuple, output_t=object))
+    src = REFERENCE_TEMPLATE.format(device=device, **spec_fields)
+    ns: dict = {}
+    exec(compile(src, "reference.py", "exec"), ns)
+    return ns
+
+
+def test_check_implementation_rejects_wrong_shape():
+    ref = _make_reference({
+        "args": "size: int",
+        "gen_body": "    x = torch.randn(size, generator=gen)\n    return x",
+        "ret": "x",
+        "ref_body": "    return data * 2",
+    })
+    check = ref["check_implementation"]
+    test = {"size": 8, "seed": 1}
+
+    def good(data):
+        return data * 2
+
+    def wrong_shape(data):
+        return (data * 2).reshape(1, -1)  # broadcasts under allclose but shape differs
+
+    assert check(good, test) is True
+    assert check(wrong_shape, test) is False
+
+
+def test_verifier_program_emits_crash_fields(tmp_path):
+    # Run the actual _VERIFIER_PROGRAM on CPU with a crashing submission.
+    case = tmp_path / "case"
+    case.mkdir()
+    (case / "task.yml").write_text(
+        "tests:\n  - {size: 8, seed: 1}\nbenchmarks:\n  - {size: 8, seed: 100001}\n"
+    )
+    (case / "task.py").write_text("input_t = tuple\noutput_t = object\n")
+    (case / "reference.py").write_text(
+        "import torch\nTEST_DEVICE='cpu'\n"
+        "def generate_input(size, seed):\n"
+        "    g=torch.Generator(); g.manual_seed(seed)\n"
+        "    return torch.randn(size, generator=g)\n"
+        "def ref_kernel(data):\n    return data*2\n"
+        "def check_implementation(custom_kernel, test):\n"
+        "    data = generate_input(**test)\n    ref = ref_kernel(data)\n    out = custom_kernel(data)\n"
+        "    return hasattr(out,'shape') and out.shape == ref.shape and torch.allclose(out, ref, atol=1e-3, rtol=1e-3)\n"
+    )
+    (case / "submission.py").write_text("def custom_kernel(data):\n    raise RuntimeError('boom')\n")
+    payload = json.dumps({"yml": str(case / "task.yml")})
+    res = subprocess.run([sys.executable, "-c", _VERIFIER_PROGRAM], input=payload,
+                         capture_output=True, text=True, cwd=case, timeout=120)
+    line = [ln for ln in res.stdout.splitlines() if ln.startswith("VERDICT ")][-1]
+    verdict = json.loads(line[len("VERDICT "):])
+    assert verdict["all_pass"] is False
+    assert verdict["n_crash"] == 1
+    assert verdict["test_errors"] and "boom" in verdict["test_errors"][0]

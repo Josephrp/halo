@@ -53,6 +53,16 @@ def load(name, filename):
 
 
 reference = load("reference", "reference.py")
+
+
+class _ReferenceBlocked:
+    # Submissions must not wrap or import the reference (both files share the sandbox dir,
+    # so `import reference` would otherwise pass every test at ~1x speedup for free).
+    def __getattr__(self, name):
+        raise RuntimeError("submissions may not import the reference implementation")
+
+
+sys.modules["reference"] = _ReferenceBlocked()  # the verifier keeps its own handle above
 try:
     submission = load("submission", "submission.py")
     load_error = None
@@ -61,39 +71,56 @@ except Exception as exc:
     load_error = f"{type(exc).__name__}: {exc}"
 
 
-def timed(fn, data, warmup=1, iters=3):
+def timed_best(fn, data, warmup=1, iters=5):
+    # Best-of-N, not mean: kernel timing is dominated by outliers (clock boost, allocator),
+    # and the best case is the standard "how fast can this kernel go" measure.
     for _ in range(warmup):
         fn(data)
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    start = time.perf_counter()
+    best = float("inf")
     for _ in range(iters):
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        start = time.perf_counter()
         fn(data)
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-    return (time.perf_counter() - start) / iters
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+        best = min(best, time.perf_counter() - start)
+    return best
 
 
-verdict = {"all_pass": False, "n_pass": 0, "n_tests": len(task["tests"]), "geom_speedup": 0.0, "error": load_error}
+verdict = {
+    "all_pass": False, "n_pass": 0, "n_tests": len(task["tests"]),
+    "n_crash": 0, "geom_speedup": 0.0, "error": load_error, "test_errors": [],
+}
 if submission is not None:
     passed = 0
+    n_crash = 0
     for test in task["tests"]:
         try:
             if reference.check_implementation(submission.custom_kernel, test):
                 passed += 1
-        except Exception:
-            pass
+        except Exception as exc:
+            n_crash += 1  # a crash is a different signal than a wrong answer; keep it visible
+            if len(verdict["test_errors"]) < 3:
+                verdict["test_errors"].append(f"{type(exc).__name__}: {exc}")
     speedups = []
-    for bench in task["benchmarks"]:
+    for i, bench in enumerate(task["benchmarks"]):
         try:
             data = reference.generate_input(**bench)
-            ref_t = timed(reference.ref_kernel, data)
-            sub_t = timed(submission.custom_kernel, data)
+            # Alternate measurement order so the first-measured kernel gets no warm-GPU advantage.
+            if i % 2 == 0:
+                ref_t = timed_best(reference.ref_kernel, data)
+                sub_t = timed_best(submission.custom_kernel, data)
+            else:
+                sub_t = timed_best(submission.custom_kernel, data)
+                ref_t = timed_best(reference.ref_kernel, data)
             speedups.append(ref_t / max(sub_t, 1e-12))
         except Exception:
             speedups.append(0.0)
     geom = math.exp(sum(math.log(max(s, 1e-12)) for s in speedups) / len(speedups)) if speedups else 0.0
-    verdict.update(all_pass=passed == len(task["tests"]), n_pass=passed, geom_speedup=geom)
+    verdict.update(
+        all_pass=passed == len(task["tests"]), n_pass=passed, n_crash=n_crash, geom_speedup=geom
+    )
 print("VERDICT " + json.dumps(verdict))
 '''
 
@@ -321,8 +348,9 @@ class KernelEnvironment(EnvironmentBase):
         # The cheap pre-commit proxy: a noisy, public-evidence-only estimate of the full-grid reward, usable as a
         # verifier control variate's q without touching the hidden reward.
         proxy_pass = bool(proxy_verdict["all_pass"]) and has_kernel
-        proxy_geom = float(proxy_verdict["geom_speedup"])
-        proxy_q = (min(proxy_geom, self.speedup_cap) / self.speedup_cap) if proxy_pass else 0.0
+        # q must be the SAME objective as r, evaluated on the cheap proxy grid — otherwise
+        # the control variate mixes scales (speedup-only q vs dense n_pass/n_tests r).
+        proxy_q = kernel_objective(proxy_verdict, has_kernel, self.speedup_cap, self.dense_reward)
         proxy_pass_full_fail = bool(proxy_pass and not all_pass)
         trajectory.info["kernel_all_pass"] = all_pass
         trajectory.info["kernel_speedup"] = geom
@@ -331,6 +359,8 @@ class KernelEnvironment(EnvironmentBase):
         trajectory.info["kernel_proxy_pass"] = proxy_pass
         trajectory.info["kernel_n_pass"] = verdict["n_pass"]
         trajectory.info["kernel_n_tests"] = verdict["n_tests"]
+        trajectory.info["kernel_n_crash"] = verdict.get("n_crash", 0)
+        trajectory.info["kernel_test_errors"] = verdict.get("test_errors", [])
         trajectory.info["kernel_full_seconds"] = full_seconds
         trajectory.info["kernel_proxy_seconds"] = proxy_seconds
         trajectory.info["kernel_proxy_pass_full_fail"] = proxy_pass_full_fail
@@ -366,6 +396,9 @@ class KernelEnvironment(EnvironmentBase):
             "outcome/kernel_speedup": float(trajectory.info.get("kernel_speedup", 0.0)),
             "outcome/kernel_proxy_q": float(trajectory.info.get("kernel_proxy_q", 0.0)),
             "outcome/kernel_pass_frac": float(trajectory.info.get("kernel_n_pass", 0)) / max(
+                1, int(trajectory.info.get("kernel_n_tests", 1))
+            ),
+            "outcome/kernel_crash_frac": float(trajectory.info.get("kernel_n_crash", 0)) / max(
                 1, int(trajectory.info.get("kernel_n_tests", 1))
             ),
             "outcome/kernel_proxy_pass_full_fail_frac": float(

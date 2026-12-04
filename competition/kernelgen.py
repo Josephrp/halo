@@ -39,7 +39,14 @@ def check_implementation(custom_kernel, test):
     ref = ref_kernel(data)
     out = custom_kernel(data)
     if isinstance(ref, tuple):
-        return all(torch.allclose(o, r, atol=1e-3, rtol=1e-3) for o, r in zip(out, ref))
+        if not (isinstance(out, tuple) and len(out) == len(ref)):
+            return False
+        return all(
+            o.shape == r.shape and torch.allclose(o, r, atol=1e-3, rtol=1e-3)
+            for o, r in zip(out, ref)
+        )
+    if not hasattr(out, "shape") or out.shape != ref.shape:
+        return False  # allclose broadcasts; a wrong-shaped output must not pass
     return torch.allclose(out, ref, atol=1e-3, rtol=1e-3)
 '''
 
@@ -140,8 +147,10 @@ def generate_case(root: Path, problem: str, case_id: str, seed: int, device: str
     )
     (case_dir / "reference.py").write_text(ref_source, encoding="utf-8")
     (case_dir / "task.py").write_text("from typing import Any\ninput_t = Any\noutput_t = Any\n", encoding="utf-8")
+    # Inline the reference into the placeholder submission: the verifier blocks
+    # `import reference` from submissions, so a wrapper would fail its own case.
     (case_dir / "submission.py").write_text(
-        "from reference import ref_kernel\n\n\ndef custom_kernel(data):\n    return ref_kernel(data)\n", encoding="utf-8"
+        ref_source + "\n\ndef custom_kernel(data):\n    return ref_kernel(data)\n", encoding="utf-8"
     )
     ref_body = spec["ref_body"]
     prompt = PROMPT_TEMPLATE.format(

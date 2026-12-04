@@ -165,8 +165,10 @@ def generate_instance(root: Path, spec_name: str, case_id: str, seed: int, devic
     ).replace("DTYPE", params["DTYPE"])
     (case_dir / "reference.py").write_text(ref_source, encoding="utf-8")
     (case_dir / "task.py").write_text("from typing import Any\ninput_t = Any\noutput_t = Any\n", encoding="utf-8")
+    # Inline the reference into the known-good submission: the verifier blocks
+    # `import reference` from submissions, so a wrapper would fail its own case.
     (case_dir / "submission.py").write_text(
-        "from reference import ref_kernel\n\n\ndef custom_kernel(data):\n    return ref_kernel(data)\n", encoding="utf-8"
+        ref_source + "\n\ndef custom_kernel(data):\n    return ref_kernel(data)\n", encoding="utf-8"
     )
     prompt = PROMPT_TEMPLATE.format(
         description=spec["description"], ref_source="def ref_kernel(data):\n" + spec["ref_body"]
