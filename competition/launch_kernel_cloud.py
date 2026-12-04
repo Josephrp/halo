@@ -148,6 +148,9 @@ def main() -> None:
         parser.error("VCV needs num_generations >= 2")
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     token = os.environ["HF_TOKEN"]
+    head_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
     # Pre-flight (cost guard): refuse mismatches before any job exists, so a doomed
     # launch never bills. Halo's per-arch images ship one arch's cubins only.
     image_arch = {"hopper": {"h200"}, "blackwell": {"rtx-pro-6000"}}
@@ -266,6 +269,9 @@ python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.enviro
             # One JSONL line per graded episode: prompt, completion, case, family, seed,
             # both verdicts + errors, both wall times, repo commit, job id.
             "HALO_KERNEL_TRACE": "/tmp/kernel_trace.jsonl",
+            # The job's /workspace bundle has no .git; hand the launcher-side HEAD
+            # to the tracer so every KERNEL_TRACE line carries the exact commit.
+            "HALO_KERNEL_COMMIT": head_commit,
             "HF_TOKEN": token,
             "HALO_SERVER_JOB_ID": server.id,
         },

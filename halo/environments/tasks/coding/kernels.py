@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import re
 import subprocess
 import time
@@ -138,9 +139,17 @@ _COMMIT_CACHE: str | None = None
 
 
 def _repo_commit() -> str:
-    """The checkout's HEAD commit, for trace records; '' when git is unavailable."""
+    """The checkout's HEAD commit, for trace records; '' when unknown.
+
+    The cloud launcher exports HALO_KERNEL_COMMIT because the job's /workspace
+    bundle has no .git; prefer it over running git.
+    """
     global _COMMIT_CACHE
     if _COMMIT_CACHE is None:
+        env_commit = os.environ.get("HALO_KERNEL_COMMIT", "").strip()
+        if env_commit:
+            _COMMIT_CACHE = env_commit
+            return _COMMIT_CACHE
         try:
             _COMMIT_CACHE = subprocess.run(
                 ["git", "rev-parse", "HEAD"], capture_output=True, text=True, timeout=10, check=True
