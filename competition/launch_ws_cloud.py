@@ -20,7 +20,7 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-from huggingface_hub import HfApi
+from huggingface_hub import HfApi, run_job
 
 TRAINER_IMAGE = "public.ecr.aws/whitecircle/halo:blackwell-1.3.0"
 
@@ -69,7 +69,7 @@ export HALO_KERNEL_COMMIT='{head}'
 python3 -m competition.wsgen --verify --out /tmp/ws-data --n-samples 64
 python3 - <<'PY'
 import os
-from huggingface_hub import HfApi, upload_folder
+from huggingface_hub import HfApi, run_job, upload_folder
 repo = {data_repo!r}
 api = HfApi()
 api.create_repo(repo_id=repo, repo_type="dataset", exist_ok=True, private=False)
@@ -78,7 +78,7 @@ upload_folder(folder_path="/tmp/ws-data", repo_id=repo, repo_type="dataset",
 print("saved datasets to", repo)
 PY
 """
-    job = api.create_job(
+    job = run_job(
         docker_image=args.image,
         command=["bash", "-lc", bootstrap],
         flavor=args.flavor,
