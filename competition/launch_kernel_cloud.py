@@ -44,6 +44,7 @@ def bundle_competition(root: Path) -> str:
         "eval_kernel_api.py",
         "api_providers.py",
         "launch_kernel_cloud.py",
+        "model_card.py",
         "train_kernel_vcv.py",
     )
     stream = io.BytesIO()
@@ -217,10 +218,19 @@ PY
   if [ -n "{upload_prefix}" ]; then
     python3 - <<PY
 import os
+from pathlib import Path
 from huggingface_hub import HfApi, upload_folder
+from competition.model_card import render_kernel_vcv_card
+out_dir = "/tmp/halo-kernel-s{seed}-alpha-" + os.environ["VCV_ALPHA"]
 repo = "{upload_prefix}-s{seed}-a" + os.environ["VCV_ALPHA"].replace(".", "p")
+# Descriptive competition model card (base model + license, purpose, command/seed/alpha,
+# eval command, data provenance) instead of the TRL boilerplate.
+Path(out_dir, "README.md").write_text(render_kernel_vcv_card(
+    seed={seed}, alpha=os.environ["VCV_ALPHA"], steps={args.steps}, gens={args.gens},
+    batch={args.batch}, holdout={args.holdout},
+    commit=os.environ.get("HALO_KERNEL_COMMIT", ""), job_id=os.environ.get("HF_JOB_ID", "")))
 HfApi().create_repo(repo_id=repo, repo_type="model", exist_ok=True)
-upload_folder(folder_path="/tmp/halo-kernel-s{seed}-alpha-" + os.environ["VCV_ALPHA"], repo_id=repo, repo_type="model", commit_message="kernel VCV checkpoint seed={seed} alpha=" + os.environ["VCV_ALPHA"])
+upload_folder(folder_path=out_dir, repo_id=repo, repo_type="model", commit_message="kernel VCV checkpoint seed={seed} alpha=" + os.environ["VCV_ALPHA"] + " + model card")
 print("uploaded to", repo)
 PY
   fi
