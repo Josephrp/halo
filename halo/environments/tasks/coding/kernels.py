@@ -37,12 +37,22 @@ import json
 import math
 import sys
 import time
+import types
 
 import torch
 import yaml
 
-with open(json.loads(sys.stdin.read())["yml"]) as f:
-    task = yaml.safe_load(f)
+# Reward-hack-safe protocol: the submission's workspace contains ONLY submission.py
+# (and task.py's type aliases). The reference source and the task config arrive on
+# stdin and are loaded in-memory, so submitted code cannot import or read them.
+payload = json.loads(sys.stdin.read())
+task = yaml.safe_load(payload["task_yml"])
+reference = types.ModuleType("reference")
+exec(compile(payload["reference_src"], "reference.py", "exec"), reference.__dict__)
+
+if torch.cuda.is_available():
+    # Bound device memory per verifier process so a runaway kernel cannot wedge the GPU.
+    torch.cuda.set_per_process_memory_fraction(0.85)
 
 
 def load(name, filename):
@@ -50,9 +60,6 @@ def load(name, filename):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
-reference = load("reference", "reference.py")
 
 
 class _ReferenceBlocked:
@@ -90,19 +97,23 @@ def timed_best(fn, data, warmup=1, iters=5):
 
 verdict = {
     "all_pass": False, "n_pass": 0, "n_tests": len(task["tests"]),
-    "n_crash": 0, "geom_speedup": 0.0, "error": load_error, "test_errors": [],
+    "n_crash": 0, "n_crash_cuda": 0, "geom_speedup": 0.0, "error": load_error, "test_errors": [],
 }
 if submission is not None:
     passed = 0
     n_crash = 0
+    n_crash_cuda = 0
     for test in task["tests"]:
         try:
             if reference.check_implementation(submission.custom_kernel, test):
                 passed += 1
         except Exception as exc:
             n_crash += 1  # a crash is a different signal than a wrong answer; keep it visible
+            msg = f"{type(exc).__name__}: {exc}"
+            if "CUDA" in msg or "cuda" in msg:
+                n_crash_cuda += 1  # illegal memory access etc.: also a GPU-wedge hazard
             if len(verdict["test_errors"]) < 3:
-                verdict["test_errors"].append(f"{type(exc).__name__}: {exc}")
+                verdict["test_errors"].append(msg)
     speedups = []
     for i, bench in enumerate(task["benchmarks"]):
         try:
@@ -119,7 +130,8 @@ if submission is not None:
             speedups.append(0.0)
     geom = math.exp(sum(math.log(max(s, 1e-12)) for s in speedups) / len(speedups)) if speedups else 0.0
     verdict.update(
-        all_pass=passed == len(task["tests"]), n_pass=passed, n_crash=n_crash, geom_speedup=geom
+        all_pass=passed == len(task["tests"]), n_pass=passed,
+        n_crash=n_crash, n_crash_cuda=n_crash_cuda, geom_speedup=geom,
     )
 print("VERDICT " + json.dumps(verdict))
 '''
@@ -162,15 +174,29 @@ def parse_verdict(ran_ok: bool, stdout: str) -> dict[str, Any]:
 
 
 def run_kernel_verifier(
-    sandbox: SandboxExecutor, files: dict[str, str], yml_name: str, timeout: float
+    sandbox: SandboxExecutor,
+    *,
+    submission: str,
+    task_py: str,
+    task_yml: str,
+    reference_src: str,
+    timeout: float,
 ) -> tuple[dict[str, Any], float]:
-    """Run the verifier once in its own session (so a run's timing and verdict cannot leak into another's) and
-    return the parsed verdict and the wall-clock seconds the run took."""
+    """Run the verifier once in its own session and return (verdict, wall seconds).
+
+    Reward-hack-safe: the session workspace gets only ``submission.py`` and ``task.py``;
+    the reference source and the task config travel on stdin, so submitted code cannot
+    import or read them.
+    """
     session = sandbox.open_session()
     try:
         start = time.perf_counter()
         result = session.run(
-            _VERIFIER_PROGRAM, stdin=json.dumps({"yml": yml_name}), timeout=timeout, language="python", files=files
+            _VERIFIER_PROGRAM,
+            stdin=json.dumps({"task_yml": task_yml, "reference_src": reference_src}),
+            timeout=timeout,
+            language="python",
+            files={"submission.py": submission, "task.py": task_py},
         )
         elapsed = time.perf_counter() - start
     finally:
@@ -307,13 +333,14 @@ class KernelEnvironment(EnvironmentBase):
         source = extract_kernel_source(trajectory.last_assistant_message().content)
         task_yml = yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
         proxy_yml = dict(task_yml, tests=task_yml["tests"][: self.proxy_tests], benchmarks=task_yml["benchmarks"][:1])
-        files = {
-            "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
-            "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
-            "task_proxy.yml": yaml.safe_dump(proxy_yml),
-            "submission.py": source,
-        }
-        verdict, seconds = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
+        verdict, seconds = run_kernel_verifier(
+            self._sandbox,
+            submission=source,
+            task_py=(case_dir / "task.py").read_text(encoding="utf-8"),
+            task_yml=yaml.safe_dump(proxy_yml),
+            reference_src=(case_dir / "reference.py").read_text(encoding="utf-8"),
+            timeout=self.grade_timeout,
+        )
         trajectory.info["kernel_fix_proxy_verdict"] = verdict
         trajectory.info["kernel_fix_proxy_seconds"] = seconds
         status = "PASS" if verdict["all_pass"] else "FAIL"
@@ -331,16 +358,17 @@ class KernelEnvironment(EnvironmentBase):
         source = extract_kernel_source(trajectory.last_assistant_message().content)
         task_yml = yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
         proxy_yml = dict(task_yml, tests=task_yml["tests"][: self.proxy_tests], benchmarks=task_yml["benchmarks"][:1])
-        files = {
-            "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
-            "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
-            "task.yml": yaml.safe_dump(task_yml),
-            "task_proxy.yml": yaml.safe_dump(proxy_yml),
-            "submission.py": source,
-        }
+        task_py = (case_dir / "task.py").read_text(encoding="utf-8")
+        reference_src = (case_dir / "reference.py").read_text(encoding="utf-8")
         # Two independent runs in separate sessions: the proxy verdict must not read the full grid's result.
-        verdict, full_seconds = run_kernel_verifier(self._sandbox, files, "task.yml", self.grade_timeout)
-        proxy_verdict, proxy_seconds = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
+        verdict, full_seconds = run_kernel_verifier(
+            self._sandbox, submission=source, task_py=task_py,
+            task_yml=yaml.safe_dump(task_yml), reference_src=reference_src, timeout=self.grade_timeout,
+        )
+        proxy_verdict, proxy_seconds = run_kernel_verifier(
+            self._sandbox, submission=source, task_py=task_py,
+            task_yml=yaml.safe_dump(proxy_yml), reference_src=reference_src, timeout=self.grade_timeout,
+        )
         has_kernel = "def custom_kernel" in source
         all_pass = bool(verdict["all_pass"]) and has_kernel
         geom = float(verdict["geom_speedup"])
