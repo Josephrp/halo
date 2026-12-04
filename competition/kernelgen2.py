@@ -216,8 +216,8 @@ def main() -> None:
         parser.error("train and holdout counts must be positive")
     manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families)
     sys.stdout.write(
-        + f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
-        + f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}" + chr(10)
+        f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
+        f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}" + chr(10)
     )
 
 
