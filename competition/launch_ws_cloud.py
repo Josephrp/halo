@@ -79,7 +79,7 @@ print("saved datasets to", repo)
 PY
 """
     job = run_job(
-        docker_image=args.image,
+        image=args.image,
         command=["bash", "-lc", bootstrap],
         flavor=args.flavor,
         timeout=args.timeout_minutes * 60,
