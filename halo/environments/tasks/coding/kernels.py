@@ -264,6 +264,7 @@ class KernelEnvironment(EnvironmentBase):
         proxy_pass_full_fail = bool(proxy_pass and not all_pass)
         trajectory.info["kernel_all_pass"] = all_pass
         trajectory.info["kernel_speedup"] = geom
+        trajectory.info["kernel_source"] = source
         trajectory.info["kernel_proxy_q"] = proxy_q
         trajectory.info["kernel_proxy_pass"] = proxy_pass
         trajectory.info["kernel_n_pass"] = verdict["n_pass"]

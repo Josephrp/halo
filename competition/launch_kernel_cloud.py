@@ -39,6 +39,8 @@ def bundle_competition(root: Path) -> str:
         "kernel_vcv_trainer.py",
         "kernelgen.py",
         "eval_kernel.py",
+        "eval_kernel_api.py",
+        "api_providers.py",
         "launch_kernel_cloud.py",
         "train_kernel_vcv.py",
     )
@@ -58,23 +60,43 @@ def bundle_competition(root: Path) -> str:
     return base64.b64encode(stream.getvalue()).decode("ascii")
 
 
+def _eval_cmd(args: argparse.Namespace) -> str:
+    """The holdout eval command: GPU-free token-provider API when --eval-provider is set,
+    else the in-group SGLang server. Inserted verbatim, so $VARs stay literal for bash."""
+    if args.eval_provider:
+        return (
+            "python3 -m competition.eval_kernel_api \\\n"
+            f"  --provider {args.eval_provider} \\\n"
+            f"  --api-model {args.eval_api_model or args.model} \\\n"
+            "  --dataset competition/data/kernels/holdout.jsonl \\\n"
+            "  --split holdout \\\n"
+            "  --prompt_field prompt \\\n"
+            "  --context_fields case \\\n"
+            "  --env_kwargs '{\"cases_root\": \"competition/data/kernels\", \"sandbox_backend\": \"local\", \"grade_memory_mb\": 32768}' \\\n"
+            f"  --num_examples {args.holdout}"
+        )
+    return (
+        'export EVAL_URL="http://${HF_NETWORK_GROUP_PREFIX}sglang:30000/v1"\n'
+        "python3 -m competition.eval_kernel \\\n"
+        "  --env_type kernel \\\n"
+        "  --dataset competition/data/kernels/holdout.jsonl \\\n"
+        "  --split holdout \\\n"
+        "  --prompt_field prompt \\\n"
+        "  --context_fields case \\\n"
+        "  --env_kwargs '{\"cases_root\": \"competition/data/kernels\", \"sandbox_backend\": \"local\", \"grade_memory_mb\": 32768}' \\\n"
+        '  --base_url "$EVAL_URL" \\\n'
+        f"  --model {args.model} \\\n"
+        f"  --num_examples {args.holdout}"
+    )
+
+
 def _base_eval_text(seed: int, args: argparse.Namespace) -> str:
     """Bash that evals the untrained base model on this seed's holdout (before any training)."""
     if not args.base_eval:
         return ""
     return f"""echo "=== seed {seed} base-model eval (before training) ==="
 export HALO_KERNEL_SEED="{seed}"
-export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
-python3 -m competition.eval_kernel \\
-  --env_type kernel \\
-  --dataset competition/data/kernels/holdout.jsonl \\
-  --split holdout \\
-  --prompt_field prompt \\
-  --context_fields case \\
-  --env_kwargs '{{"cases_root": "competition/data/kernels", "sandbox_backend": "local", "grade_memory_mb": 32768}}' \\
-  --base_url "$EVAL_URL" \\
-  --model {args.model} \\
-  --num_examples {args.holdout}
+{_eval_cmd(args)}
 """
 
 
@@ -85,6 +107,9 @@ def main() -> None:
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
     parser.add_argument("--upload-repo-prefix", default="", help="HF hub prefix (e.g. MagellaX/halo-kernel-vcv) to upload each arm checkpoint to <prefix>-s<seed>-a<alpha>")
+    parser.add_argument("--eval-provider", choices=["openrouter", "nebius"], default="",
+                        help="run holdout evals through this token provider (GPU-free) instead of the SGLang server")
+    parser.add_argument("--eval-api-model", default="", help="model id on the eval provider (default: --model)")
     parser.add_argument("--base-eval", action="store_true",
                         help="eval the untrained base model on each seed's holdout before training")
     parser.add_argument("--holdout-families", type=int, default=2,
@@ -191,17 +216,7 @@ upload_folder(folder_path="/tmp/halo-kernel-s{seed}-alpha-" + os.environ["VCV_AL
 print("uploaded to", repo)
 PY
   fi
-  export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
-  python3 -m competition.eval_kernel \\
-    --env_type kernel \\
-    --dataset competition/data/kernels/holdout.jsonl \\
-    --split holdout \\
-    --prompt_field prompt \\
-    --context_fields case \\
-    --env_kwargs "{{\\"cases_root\\": \\"competition/data/kernels\\", \\"sandbox_backend\\": \\"local\\", \\"grade_memory_mb\\": 32768}}" \\
-    --base_url "$EVAL_URL" \\
-    --model {args.model} \\
-    --num_examples {args.holdout}
+  {_eval_cmd(args)}
 done"""
         for seed in seeds
     )
