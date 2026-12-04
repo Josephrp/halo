@@ -108,7 +108,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
-    parser.add_argument("--upload-repo-prefix", default="", help="HF hub prefix (e.g. MagellaX/halo-kernel-vcv) to upload each arm checkpoint to <prefix>-s<seed>-a<alpha>")
+    parser.add_argument("--upload-repo-prefix", default="", help="HF hub prefix (e.g. Tonic/halo-kernel-vcv) to upload each arm checkpoint to <prefix>-s<seed>-a<alpha>")
     parser.add_argument("--eval-provider", choices=["openrouter", "nebius"], default="",
                         help="run holdout evals through this token provider (GPU-free) instead of the SGLang server")
     parser.add_argument("--eval-api-model", default="", help="model id on the eval provider (default: --model)")

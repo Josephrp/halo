@@ -26,7 +26,7 @@ whole families held out. These are big enough that the base model should NOT sat
 Pilot command:
 
     python -m competition.launch_kernel_cloud --seeds 731 --steps 30 --train 24 --holdout 6 \
-      --gens 4 --batch 4 --base-eval --upload-repo-prefix MagellaX/halo-kernel-vcv \
+      --gens 4 --batch 4 --base-eval --upload-repo-prefix Tonic/halo-kernel-vcv \
       --eval-provider openrouter \
       --trainer-flavor rtx-pro-6000 --server-flavor rtx-pro-6000 \
       --trainer-image public.ecr.aws/whitecircle/halo:blackwell-1.3.0
@@ -38,7 +38,7 @@ fast_p@1.0+ (summarize with `python -m competition.summarize_traces`).
 ## 3. Full verifiable run (if the gate passes)
 
     python -m competition.launch_kernel_cloud --seeds 731,732,733 --steps 150 --train 48 --holdout 8 \
-      --gens 4 --batch 4 --base-eval --upload-repo-prefix MagellaX/halo-kernel-vcv \
+      --gens 4 --batch 4 --base-eval --upload-repo-prefix Tonic/halo-kernel-vcv \
       --eval-provider openrouter \
       --trainer-flavor rtx-pro-6000 --server-flavor rtx-pro-6000 \
       --trainer-image public.ecr.aws/whitecircle/halo:blackwell-1.3.0

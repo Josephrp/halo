@@ -63,7 +63,7 @@ and the writeup's "Platforms used" with what ran and how much.
   matter because Popcorn grids are big (full grid ~minutes; proxy ~seconds).
 - 200 steps, 24 train problems, 6 held-out problems, gens=4, batch=4.
 - Base-model eval per seed before training (already built: `--base-eval`).
-- Upload every arm's LoRA to `MagellaX/halo-kernel-vcv-popcorn-s<seed>-a<alpha>`
+- Upload every arm's LoRA to `Tonic/halo-kernel-vcv-popcorn-s<seed>-a<alpha>`
   (`--upload-repo-prefix`), then merge the best arm into one public model repo for the
   submission.
 - Eval command for judges: one command, no GPU, via OpenRouter/Nebius endpoint +
