@@ -12,6 +12,9 @@ environment_kwargs:
   grade_memory_mb: 32768
   speedup_cap: 4.0
   proxy_tests: 1
+  # run_fix: true + max_turns: 2 gives a two-turn run-and-fix episode (proxy verdict as feedback)
+  run_fix: false
+  fast_p_thresholds: [1.0, 1.5, 2.0]
 rewards:
   - source: environment
 

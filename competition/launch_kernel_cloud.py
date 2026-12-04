@@ -38,6 +38,8 @@ def bundle_competition(root: Path) -> str:
         "kernel_vcv.py",
         "kernel_vcv_trainer.py",
         "kernelgen.py",
+        "kernelgen2.py",
+        "summarize_traces.py",
         "eval_kernel.py",
         "eval_kernel_api.py",
         "api_providers.py",

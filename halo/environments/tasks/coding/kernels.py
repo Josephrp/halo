@@ -15,7 +15,7 @@ from halo.env import env_str
 from halo.environments.environment_base import EnvironmentBase
 from halo.environments.episodes.episode_keys import COMPLETED_KEY, SOLVE_RATE_KEY
 from halo.environments.episodes.episode_scoring import EpisodeGrade
-from halo.environments.episodes.messages import StepOutcome, Trajectory, task_prompt
+from halo.environments.episodes.messages import Message, StepOutcome, Trajectory, task_prompt
 from halo.environments.sandbox.base import SandboxExecutor
 from halo.environments.sandbox.factory import build_sandbox, warn_if_unisolated
 
@@ -187,6 +187,8 @@ class KernelEnvironment(EnvironmentBase):
         grade_memory_mb: int = 32768,
         speedup_cap: float = 4.0,
         proxy_tests: int = 1,
+        run_fix: bool = False,
+        fast_p_thresholds: tuple[float, ...] = (1.0, 1.5, 2.0),
         **kwargs: Any,
     ) -> None:
         if not isinstance(cases_root, str) or not cases_root:
@@ -201,6 +203,8 @@ class KernelEnvironment(EnvironmentBase):
         self.grade_timeout = grade_timeout
         self.speedup_cap = speedup_cap
         self.proxy_tests = proxy_tests
+        self.run_fix = bool(run_fix)
+        self.fast_p_thresholds = tuple(float(t) for t in fast_p_thresholds)
         # The local backends cap the program's address space; the verifier imports torch, which needs gigabytes.
         backend_name = (sandbox_backend or env_str("HALO_SANDBOX_BACKEND") or "local").lower()
         sandbox_kwargs: dict[str, Any] = (
@@ -234,8 +238,39 @@ class KernelEnvironment(EnvironmentBase):
         )
 
     def _step_single(self, trajectory: Trajectory, action: str, context: dict[str, Any] | None = None) -> StepOutcome:
+        if self.run_fix and trajectory.num_turns < self.max_turns:
+            # Run-and-fix: grade the current reply with the cheap proxy only, return the
+            # verdict as the next user message, and let the model revise (Kevin-32B style
+            # execution feedback). The full grid grades only the final turn.
+            feedback = self._proxy_feedback(trajectory, context)
+            trajectory.add_message(Message(role="user", content=feedback))
+            return StepOutcome(trajectory, 0.0, False, False, {})
         trajectory.info[COMPLETED_KEY] = True
         return StepOutcome(trajectory, 0.0, True, False, {})
+
+    def _proxy_feedback(self, trajectory: Trajectory, context: dict[str, Any] | None) -> str:
+        case_dir = Path(trajectory.info["case_dir"])
+        source = extract_kernel_source(trajectory.last_assistant_message().content)
+        task_yml = yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
+        proxy_yml = dict(task_yml, tests=task_yml["tests"][: self.proxy_tests], benchmarks=task_yml["benchmarks"][:1])
+        files = {
+            "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
+            "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
+            "task_proxy.yml": yaml.safe_dump(proxy_yml),
+            "submission.py": source,
+        }
+        verdict, seconds = run_kernel_verifier(self._sandbox, files, "task_proxy.yml", self.grade_timeout)
+        trajectory.info["kernel_fix_proxy_verdict"] = verdict
+        trajectory.info["kernel_fix_proxy_seconds"] = seconds
+        status = "PASS" if verdict["all_pass"] else "FAIL"
+        error = verdict.get("error") or ""
+        excerpt = error[: max(0, self.max_observation_chars - 400)]
+        return (
+            f"[verifier] {status}: {verdict['n_pass']}/{verdict['n_tests']} proxy tests passed "
+            f"in {seconds:.1f}s, proxy speedup {verdict['geom_speedup']:.3f}x vs reference."
+            + (f" Error: {excerpt}" if excerpt else "")
+            + "\nFix the kernel and reply again with one Python file defining `custom_kernel(data)`."
+        )
 
     def _grade_episode(self, trajectory: Trajectory, context: dict[str, Any] | None = None) -> EpisodeGrade:
         case_dir = Path(trajectory.info["case_dir"])
@@ -272,6 +307,8 @@ class KernelEnvironment(EnvironmentBase):
         trajectory.info["kernel_full_seconds"] = full_seconds
         trajectory.info["kernel_proxy_seconds"] = proxy_seconds
         trajectory.info["kernel_proxy_pass_full_fail"] = proxy_pass_full_fail
+        for p in self.fast_p_thresholds:
+            trajectory.info[f"kernel_fast_p@{p}"] = bool(all_pass and geom > p)
         if verdict["error"]:
             trajectory.info["kernel_error"] = verdict["error"]
         if proxy_verdict["error"]:
@@ -307,4 +344,8 @@ class KernelEnvironment(EnvironmentBase):
             "outcome/kernel_proxy_pass_full_fail_frac": float(
                 trajectory.info.get("kernel_proxy_pass_full_fail", False)
             ),
+            **{
+                f"outcome/kernel_fast_p@{p}": float(trajectory.info.get(f"kernel_fast_p@{p}", False))
+                for p in self.fast_p_thresholds
+            },
         }

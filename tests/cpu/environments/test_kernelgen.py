@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from competition.kernelgen import PROBLEMS, PROMPT_TEMPLATE, generate_case, generate_dataset, write_jsonl
+from competition.kernelgen2 import generate_dataset as generate_dataset2
 
 
 @pytest.mark.cpu
@@ -62,3 +63,17 @@ def test_jsonl_rows_carry_prompt_and_case(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+@pytest.mark.cpu
+def test_kernelgen2_instances_are_fresh_and_family_disjoint(tmp_path):
+    m1 = generate_dataset2(tmp_path / "a", "cpu", train=8, holdout=4, seed=731, holdout_families=2)
+    m2 = generate_dataset2(tmp_path / "b", "cpu", train=8, holdout=4, seed=731, holdout_families=2)
+    # deterministic per seed
+    assert [e["case"] for e in m1["train"]] == [e["case"] for e in m2["train"]]
+    train_f = {e["spec"] for e in m1["train"]}
+    hold_f = {e["spec"] for e in m1["holdout"]}
+    assert not train_f & hold_f
+    # instances within a family differ (anti-memorization): distinct params or tests
+    params = [json.dumps(e["params"], sort_keys=True) for e in m1["train"]]
+    assert len(set(params)) > 1

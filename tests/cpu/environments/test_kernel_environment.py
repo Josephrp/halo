@@ -103,3 +103,46 @@ def test_kernel_rejects_prompt_case_mismatch_and_escape(tmp_path):
 
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-v"]))
+
+
+@pytest.mark.cpu
+def test_fast_p_metrics_emitted(tmp_path):
+    case_dir = generate_case(tmp_path, "vec_add", "train9", seed=11, device="cpu", sizes=[64])
+    prompt = (case_dir / "prompt.txt").read_text(encoding="utf-8")
+    env = build_environment(
+        "kernel",
+        {"cases_root": str(tmp_path), "sandbox_backend": "local", "grade_timeout": 60.0},
+    )
+    episode_ids, _ = env.reset([prompt], [{"case": case_dir.name}])
+    code = (case_dir / "submission.py").read_text(encoding="utf-8")
+    step = env.step(episode_ids, [code])[0]
+    metrics = env.rollout_metrics(step.trajectory)
+    for p in (1.0, 1.5, 2.0):
+        assert f"outcome/kernel_fast_p@{p}" in metrics
+    # reference passes all tests; fast_p@1.0 requires speedup > 1.0 which the
+    # reference-mirror submission does not have
+    assert metrics["outcome/kernel_fast_p@1.0"] == 0.0
+    env.cleanup(episode_ids)
+
+
+@pytest.mark.cpu
+def test_run_fix_two_turn_episode(tmp_path):
+    case_dir = generate_case(tmp_path, "vec_add", "train10", seed=12, device="cpu", sizes=[64])
+    prompt = (case_dir / "prompt.txt").read_text(encoding="utf-8")
+    env = build_environment(
+        "kernel",
+        {"cases_root": str(tmp_path), "sandbox_backend": "local", "grade_timeout": 60.0,
+         "run_fix": True, "max_turns": 2},
+    )
+    episode_ids, _ = env.reset([prompt], [{"case": case_dir.name}])
+    broken = "import torch\n\ndef custom_kernel(data):\n    return torch.zeros(())\n"
+    step1 = env.step(episode_ids, [broken])[0]
+    assert not step1.done  # run-and-fix: verifier feedback returned, episode continues
+    last_user = [m for m in step1.trajectory.messages if m.role == "user"][-1]
+    assert "[verifier]" in last_user.content and "FAIL" in last_user.content
+    assert step1.trajectory.info.get("kernel_fix_proxy_verdict", {}).get("all_pass") is False
+    good = (case_dir / "submission.py").read_text(encoding="utf-8")
+    step2 = env.step(episode_ids, [good])[0]
+    assert step2.done
+    assert step2.trajectory.info["kernel_all_pass"] is True
+    env.cleanup(episode_ids)

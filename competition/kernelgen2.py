@@ -28,7 +28,7 @@ from competition.kernelgen import PROMPT_TEMPLATE, REFERENCE_TEMPLATE
 SPECS: dict[str, dict] = {
     "softmax_rows": {
         "args": "size: int, dim: int, seed: int",
-        "sizes": (10, 24),
+        "sizes": (10, 12),  # square matrix: 2^24 x 2^24 would not fit; cap at 4096^2
         "dtypes": ["float32", "float64"],
         "dims": [0, 1],
         "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((size, size), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x, dim",
@@ -77,7 +77,7 @@ SPECS: dict[str, dict] = {
     },
     "sum_reduce_2d": {
         "args": "rows: int, cols: int, dim: int, seed: int",
-        "sizes": (8, 22),
+        "sizes": (8, 12),  # rows*cols stays <= 2^24
         "dtypes": ["float32", "float64"],
         "dims": [0, 1],
         "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((rows, cols), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x, dim",
@@ -102,8 +102,8 @@ def _sample_params(spec: dict, rng: random.Random) -> dict:
         params["seq"] = 1 << rng.randint(*spec["sizes"])
         params["head_dim"] = rng.choice(spec["dims"])
     elif "rows" in spec["args"]:
-        params["rows"] = 1 << rng.randint(lo, min(hi, 20))
-        params["cols"] = 1 << rng.randint(lo, min(hi, 20))
+        params["rows"] = 1 << rng.randint(lo, hi)
+        params["cols"] = min(1 << rng.randint(lo, hi), (1 << 24) // params["rows"])
         params["dim"] = rng.choice(spec["dims"])
     elif "m:" in spec["args"]:
         params["m"] = 1 << rng.randint(*spec["sizes"])
@@ -198,7 +198,8 @@ def generate_dataset(
                 prompt = (output / entry["case"] / "prompt.txt").read_text(encoding="utf-8")
                 handle.write(json.dumps({"prompt": prompt, "case": entry["case"]}) + "\n")
                 rows += 1
-        print(f"wrote {rows} {split} rows to {output / (split + '.jsonl')}")
+        out_name = output / (split + ".jsonl")
+        sys.stdout.write(f"wrote {rows} {split} rows to {out_name}" + chr(10))
     return manifest
 
 
@@ -214,9 +215,9 @@ def main() -> None:
     if args.train < 1 or args.holdout < 1:
         parser.error("train and holdout counts must be positive")
     manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families)
-    print(
-        f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
-        f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}"
+    sys.stdout.write(
+        + f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
+        + f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}" + chr(10)
     )
 
 
