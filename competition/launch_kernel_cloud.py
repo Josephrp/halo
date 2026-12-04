@@ -14,6 +14,9 @@ HF credits; a single-seed pilot is about $2-3; the 0.6B smoke on l4x1 about $1.
 
 import argparse
 import base64
+import shutil
+import subprocess
+import tempfile
 import io
 import logging
 import os
@@ -218,7 +221,6 @@ done
 python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.environ["HF_NETWORK_GROUP_PREFIX"]+"sglang:30000/health",timeout=5)'
 {seed_loop}
 """
-    import shutil, subprocess, tempfile
     bash = shutil.which("bash")
     if bash:
         try:
