@@ -67,15 +67,14 @@ def calibration_stats(teacher_rows: list[dict[str, Any]]) -> dict[str, Any]:
 def _grade(sandbox, case_dir: Path, source: str, proxy_tests: int) -> tuple[dict, float, dict, float]:
     task_yml = yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
     proxy_yml = dict(task_yml, tests=task_yml["tests"][:proxy_tests], benchmarks=task_yml["benchmarks"][:1])
-    files = {
-        "reference.py": (case_dir / "reference.py").read_text(encoding="utf-8"),
-        "task.py": (case_dir / "task.py").read_text(encoding="utf-8"),
-        "task.yml": yaml.safe_dump(task_yml),
-        "task_proxy.yml": yaml.safe_dump(proxy_yml),
-        "submission.py": source,
-    }
-    verdict, full_seconds = run_kernel_verifier(sandbox, files, "task.yml", 120.0)
-    proxy_verdict, proxy_seconds = run_kernel_verifier(sandbox, files, "task_proxy.yml", 120.0)
+    task_py = (case_dir / "task.py").read_text(encoding="utf-8")
+    reference_src = (case_dir / "reference.py").read_text(encoding="utf-8")
+    verdict, full_seconds = run_kernel_verifier(
+        sandbox, submission=source, task_py=task_py, task_yml=yaml.safe_dump(task_yml),
+        reference_src=reference_src, timeout=120.0)
+    proxy_verdict, proxy_seconds = run_kernel_verifier(
+        sandbox, submission=source, task_py=task_py, task_yml=yaml.safe_dump(proxy_yml),
+        reference_src=reference_src, timeout=120.0)
     return verdict, full_seconds, proxy_verdict, proxy_seconds
 
 
