@@ -88,9 +88,10 @@ SPECS: dict[str, dict] = {
 }
 
 
-def _sample_params(spec: dict, rng: random.Random) -> dict:
+def _sample_params(spec: dict, rng: random.Random, shape_scale: int = 1) -> dict:
     lo, hi = spec["sizes"]
-    size = 1 << rng.randint(lo, min(hi, 24))
+    hi_eff = min(24, lo + max(1, shape_scale) * (hi - lo))  # shape_scale widens the log2 range
+    size = 1 << rng.randint(lo, hi_eff)
     params = {"DTYPE": "torch." + rng.choice(spec["dtypes"])}
     if "dims" in spec:
         params["dim"] = rng.choice(spec["dims"])
@@ -99,15 +100,15 @@ def _sample_params(spec: dict, rng: random.Random) -> dict:
     if "approximate_choices" in spec:
         params["approximate"] = rng.choice(spec["approximate_choices"])
     if "dims" in spec and spec.get("args", "").startswith("seq"):
-        params["seq"] = 1 << rng.randint(*spec["sizes"])
+        params["seq"] = 1 << rng.randint(lo, hi_eff)
         params["head_dim"] = rng.choice(spec["dims"])
     elif "rows" in spec["args"]:
-        params["rows"] = 1 << rng.randint(lo, hi)
-        params["cols"] = min(1 << rng.randint(lo, hi), (1 << 24) // params["rows"])
+        params["rows"] = 1 << rng.randint(lo, hi_eff)
+        params["cols"] = min(1 << rng.randint(lo, hi_eff), (1 << 24) // params["rows"])
         params["dim"] = rng.choice(spec["dims"])
     elif "m:" in spec["args"]:
-        params["m"] = 1 << rng.randint(*spec["sizes"])
-        params["n"] = 1 << rng.randint(*spec["sizes"])
+        params["m"] = 1 << rng.randint(lo, hi_eff)
+        params["n"] = 1 << rng.randint(lo, hi_eff)
         params["k"] = 1 << rng.randint(*spec["sizes"])
     else:
         params["size"] = size
@@ -133,11 +134,11 @@ def _test_grid(spec: dict, params: dict, rng: random.Random, n_tests: int = 4) -
     return grid
 
 
-def generate_instance(root: Path, spec_name: str, case_id: str, seed: int, device: str) -> tuple[Path, dict]:
+def generate_instance(root: Path, spec_name: str, case_id: str, seed: int, device: str, shape_scale: int = 1) -> tuple[Path, dict]:
     """Write one randomized case directory; return (case_dir, sampled_params)."""
     spec = SPECS[spec_name]
     rng = random.Random(seed)
-    params = _sample_params(spec, rng)
+    params = _sample_params(spec, rng, shape_scale)
     case_dir = root / f"{spec_name}_{case_id}"
     case_dir.mkdir(parents=True, exist_ok=True)
     tests = _test_grid(spec, params, rng)
@@ -175,7 +176,8 @@ def generate_instance(root: Path, spec_name: str, case_id: str, seed: int, devic
 
 
 def generate_dataset(
-    output: Path, device: str, train: int, holdout: int, seed: int = 0, holdout_families: int = 2
+    output: Path, device: str, train: int, holdout: int, seed: int = 0, holdout_families: int = 2,
+    shape_scale: int = 1,
 ) -> dict:
     """Mint train/holdout instances with whole spec families reserved for holdout."""
     output.mkdir(parents=True, exist_ok=True)
@@ -188,7 +190,7 @@ def generate_dataset(
     for split, count, base in (("train", train, 100_000 + seed), ("holdout", holdout, 900_000 + seed)):
         for i in range(count):
             spec_name = split_specs[split][i % len(split_specs[split])]
-            case_dir, params = generate_instance(output, spec_name, f"{split}{i}", base + i, device)
+            case_dir, params = generate_instance(output, spec_name, f"{split}{i}", base + i, device, shape_scale)
             manifest[split].append({"case": str(case_dir.relative_to(output)), "spec": spec_name, "params": params})
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     for split in ("train", "holdout"):
@@ -211,10 +213,13 @@ def main() -> None:
     parser.add_argument("--holdout", type=int, default=6)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--holdout-families", type=int, default=2)
+    parser.add_argument("--shape-scale", type=int, default=1, help="widen the log2 size range (1 = current sizes; larger = bigger kernels, slower verifier, more proxy/full divergence)")
     args = parser.parse_args()
     if args.train < 1 or args.holdout < 1:
         parser.error("train and holdout counts must be positive")
-    manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families)
+    if args.shape_scale < 1:
+        parser.error("--shape-scale must be >= 1")
+    manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families, args.shape_scale)
     sys.stdout.write(
         f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
         f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}" + chr(10)

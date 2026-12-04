@@ -118,6 +118,7 @@ def main() -> None:
                         help="eval the untrained base model on each seed's holdout before training")
     parser.add_argument("--generator", choices=["kernelgen2", "kernelgen"], default="kernelgen2",
                         help="case generator: kernelgen2 = fresh instances from real workload specs (default), kernelgen = toy families")
+    parser.add_argument("--shape-scale", type=int, default=1, help="kernelgen2 log2 size-range multiplier (bigger kernels = slower verifier, more proxy/full divergence)")
     parser.add_argument("--holdout-families", type=int, default=2,
                         help="workload families reserved exclusively for the holdout split")
     parser.add_argument("--max-tokens", type=int, default=1024)
@@ -189,9 +190,10 @@ def main() -> None:
     upload_prefix = args.upload_repo_prefix or ""
     if upload_prefix and args.run_tag:
         upload_prefix = f"{upload_prefix}-{args.run_tag}"
+    shape_scale_arg = f" --shape-scale {args.shape_scale}" if args.generator == "kernelgen2" else ""
     seed_loop = "\n".join(
         f"""echo "=== seed {seed} ==="
-python3 -m competition.{args.generator} --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}
+python3 -m competition.{args.generator} --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}{shape_scale_arg}
 if [ "{args.generator}" = "kernelgen" ]; then python3 -m competition.kernelgen --output competition/data/kernels --jsonl; fi
 {_base_eval_text(seed, args)}for alpha in 0 0.5; do
   export VCV_ALPHA="$alpha"

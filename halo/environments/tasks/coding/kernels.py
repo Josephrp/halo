@@ -98,6 +98,22 @@ print("VERDICT " + json.dumps(verdict))
 '''
 
 
+def kernel_objective(verdict: dict[str, Any], has_kernel: bool, speedup_cap: float, dense_reward: bool) -> float:
+    """Episode objective. Binary mode: speedup only when every test passes. Dense mode:
+    fraction of tests passed, plus the (capped) speedup term on top when all pass —
+    gives the policy a gradient on nearly-correct kernels instead of all-or-nothing."""
+    if not has_kernel:
+        return 0.0
+    speedup_term = min(float(verdict.get("geom_speedup", 0.0)), speedup_cap) / speedup_cap
+    if bool(verdict.get("all_pass")):
+        return (1.0 + speedup_term) if dense_reward else speedup_term
+    if dense_reward:
+        n_pass = int(verdict.get("n_pass", 0))
+        n_tests = max(1, int(verdict.get("n_tests", 1)))
+        return n_pass / n_tests
+    return 0.0
+
+
 def extract_kernel_source(text: str) -> str:
     """The submitted program: the first fenced block when the reply carries one, else the whole reply."""
     fenced = _CODE_FENCE.search(text)
@@ -197,6 +213,7 @@ class KernelEnvironment(EnvironmentBase):
         speedup_cap: float = 4.0,
         proxy_tests: int = 1,
         run_fix: bool = False,
+        dense_reward: bool = False,
         fast_p_thresholds: tuple[float, ...] = (1.0, 1.5, 2.0),
         **kwargs: Any,
     ) -> None:
@@ -213,6 +230,7 @@ class KernelEnvironment(EnvironmentBase):
         self.speedup_cap = speedup_cap
         self.proxy_tests = proxy_tests
         self.run_fix = bool(run_fix)
+        self.dense_reward = bool(dense_reward)
         self.fast_p_thresholds = tuple(float(t) for t in fast_p_thresholds)
         # The local backends cap the program's address space; the verifier imports torch, which needs gigabytes.
         backend_name = (sandbox_backend or env_str("HALO_SANDBOX_BACKEND") or "local").lower()
@@ -299,7 +317,7 @@ class KernelEnvironment(EnvironmentBase):
         has_kernel = "def custom_kernel" in source
         all_pass = bool(verdict["all_pass"]) and has_kernel
         geom = float(verdict["geom_speedup"])
-        objective = (min(geom, self.speedup_cap) / self.speedup_cap) if all_pass else 0.0
+        objective = kernel_objective(verdict, has_kernel, self.speedup_cap, self.dense_reward)
         # The cheap pre-commit proxy: a noisy, public-evidence-only estimate of the full-grid reward, usable as a
         # verifier control variate's q without touching the hidden reward.
         proxy_pass = bool(proxy_verdict["all_pass"]) and has_kernel
