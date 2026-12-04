@@ -65,3 +65,19 @@ run if budget remains; it is where the VCV proxy should matter most.
 - `partner_tracks`: openrouter, nebius (eval/teacher), modal (if grading used) — with
   request counts from traces.
 - `run.command`: the pilot/full command above (reproducible from clean checkout).
+
+## 6. Provider keys, budgets, and compliance (added Dec 4)
+
+- Keys live only in the session scratchpad (`openrouter.env`, `nebius.env`, `modal.env`,
+  chmod 600) — never in the repo. Validated: OpenRouter free route returns request ids at
+  $0 cost (reasoning-fallback handled); Nebius lists 25 models; Modal token stored.
+- **Budget cap: $100 per provider**, tracked in the scratchpad `budgets.json`
+  (hf_jobs_usd ≈ $42 so far; openrouter/nebius/modal start at $0). Eval via
+  `--eval-provider openrouter --eval-api-model <qwen3-4b route>` costs pennies per run
+  (6–8 prompts × ≤2k tokens); teacher/data-gen on Nebius free tier where possible.
+- **Model cards**: every uploaded arm repo gets a card stating base model + license
+  (Qwen3-4B-Instruct-2507 license), that it was produced for the White Circle Halo
+  Competition, the exact training command/seed/α, eval numbers, and — if any
+  reference-kernels material was used — the Researcher Reciprocity License + Attachment A
+  notice and `builds_on` attribution. Final merged model repo gets the same card plus
+  the judge-facing eval command.
