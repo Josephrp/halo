@@ -81,6 +81,7 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=10)
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
+    parser.add_argument("--upload-repo-prefix", default="", help="HF hub prefix (e.g. MagellaX/halo-kernel-vcv) to upload each arm checkpoint to <prefix>-s<seed>-a<alpha>")
     parser.add_argument("--base-eval", action="store_true",
                         help="eval the untrained base model on each seed's holdout before training")
     parser.add_argument("--holdout-families", type=int, default=2,
@@ -136,6 +137,7 @@ def main() -> None:
     )
     logging.info("Server Job: %s %s flavor=%s", server.id, server.url, args.server_flavor)
 
+    upload_prefix = args.upload_repo_prefix or ""
     seed_loop = "\n".join(
         f"""echo "=== seed {seed} ==="
 python3 -m competition.kernelgen --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}
@@ -165,6 +167,15 @@ path.write_text(yaml.safe_dump(config))
 PY
   echo "starting seed={seed} alpha=$alpha"
   torchrun --nproc_per_node=1 -m competition.train_kernel_vcv examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml
+  if [ -n "{upload_prefix}" ]; then
+    python3 - <<PY
+import os
+from huggingface_hub import upload_folder
+repo = "{upload_prefix}-s{seed}-a" + os.environ["VCV_ALPHA"].replace(".", "p")
+upload_folder(folder_path="/tmp/halo-kernel-s{seed}-alpha-" + os.environ["VCV_ALPHA"], repo_id=repo, repo_type="model", commit_message="kernel VCV checkpoint seed={seed} alpha=" + os.environ["VCV_ALPHA"])
+print("uploaded to", repo)
+PY
+  fi
   export EVAL_URL="http://${{HF_NETWORK_GROUP_PREFIX}}sglang:30000/v1"
   python3 -m competition.eval_kernel \\
     --env_type kernel \\
@@ -207,6 +218,7 @@ python3 -c 'import os,urllib.request; urllib.request.urlopen("http://"+os.enviro
             # One JSONL line per graded episode: prompt, completion, case, family, seed,
             # both verdicts + errors, both wall times, repo commit, job id.
             "HALO_KERNEL_TRACE": "/tmp/kernel_trace.jsonl",
+            "HF_TOKEN": token,
         },
         token=token,
     )
