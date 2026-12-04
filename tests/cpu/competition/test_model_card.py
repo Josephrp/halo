@@ -38,3 +38,13 @@ def test_card_frontmatter_is_valid_yaml():
     assert meta["base_model"] == "Qwen/Qwen3-4B-Instruct-2507"
     assert meta["license"] == "apache-2.0"
     assert "halo-competition" in meta["tags"]
+
+
+def test_card_run_tag_keeps_repos_unique():
+    pilot = render_kernel_vcv_card(seed=731, alpha="0", steps=30, gens=4, batch=4,
+                                   holdout=6, commit="c1", job_id="j1")
+    large = render_kernel_vcv_card(seed=731, alpha="0", steps=120, gens=4, batch=4,
+                                   holdout=8, commit="c2", job_id="j2", run_tag="r2")
+    assert "halo-kernel-vcv-s731-a0" in pilot
+    assert "halo-kernel-vcv-r2-s731-a0" in large
+    assert "halo-kernel-vcv-s731-a0" not in large

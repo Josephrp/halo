@@ -110,6 +110,7 @@ def main() -> None:
     parser.add_argument("--train", type=int, default=32)
     parser.add_argument("--holdout", type=int, default=8)
     parser.add_argument("--upload-repo-prefix", default="", help="HF hub prefix (e.g. Tonic/halo-kernel-vcv) to upload each arm checkpoint to <prefix>-s<seed>-a<alpha>")
+    parser.add_argument("--run-tag", default="", help="unique per-run suffix appended to every arm repo (<prefix>-<tag>-s<seed>-a<alpha>) so runs never overwrite each other; pilot weights stay reachable at their old revision regardless")
     parser.add_argument("--eval-provider", choices=["openrouter", "nebius"], default="",
                         help="run holdout evals through this token provider (GPU-free) instead of the SGLang server")
     parser.add_argument("--eval-api-model", default="", help="model id on the eval provider (default: --model)")
@@ -186,6 +187,8 @@ def main() -> None:
     logging.info("Server Job: %s %s flavor=%s", server.id, server.url, args.server_flavor)
 
     upload_prefix = args.upload_repo_prefix or ""
+    if upload_prefix and args.run_tag:
+        upload_prefix = f"{upload_prefix}-{args.run_tag}"
     seed_loop = "\n".join(
         f"""echo "=== seed {seed} ==="
 python3 -m competition.{args.generator} --output competition/data/kernels --device cuda --train {args.train} --holdout {args.holdout} --seed {seed} --holdout-families {args.holdout_families}
@@ -228,7 +231,8 @@ repo = "{upload_prefix}-s{seed}-a" + os.environ["VCV_ALPHA"].replace(".", "p")
 Path(out_dir, "README.md").write_text(render_kernel_vcv_card(
     seed={seed}, alpha=os.environ["VCV_ALPHA"], steps={args.steps}, gens={args.gens},
     batch={args.batch}, holdout={args.holdout},
-    commit=os.environ.get("HALO_KERNEL_COMMIT", ""), job_id=os.environ.get("HF_JOB_ID", "")))
+    commit=os.environ.get("HALO_KERNEL_COMMIT", ""), job_id=os.environ.get("HF_JOB_ID", ""),
+    run_tag="{args.run_tag}"))
 HfApi().create_repo(repo_id=repo, repo_type="model", exist_ok=True)
 upload_folder(folder_path=out_dir, repo_id=repo, repo_type="model", commit_message="kernel VCV checkpoint seed={seed} alpha=" + os.environ["VCV_ALPHA"] + " + model card")
 print("uploaded to", repo)
