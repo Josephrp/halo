@@ -16,10 +16,14 @@ perplexity + peak memory + latency vs base and vs a naive-quant baseline.
 
 ## 1. Pipeline
 
-### Step 1 — License & provenance check (gate, day 0)
-- Read `github.com/SamsungLabs/LittleBit` LICENSE. If permissive (Apache/MIT): may reuse
-  code with `builds_on: SamsungLabs/LittleBit`. If anything else: reimplement the idea
-  clean from the paper, `builds_on: []`. Record the decision in SUBMISSION.md.
+### Step 1 — License & provenance check (gate, RESOLVED Dec 4)
+- `github.com/SamsungLabs/LittleBit` is licensed **CC BY-NC 4.0** (Attribution-
+  NonCommercial; GitHub API reports NOASSERTION but the LICENSE file is CC BY-NC 4.0).
+- **Decision: do NOT reuse LittleBit code or weights.** NC terms conflict with publishing
+  a competition model publicly for a prize. We reimplement the *idea* (learned low-bit
+  quantization configs, pin transitions) clean from the paper; `builds_on: []`, paper
+  cited as inspiration in the writeup only. Recorded here and to be copied into
+  SUBMISSION.md.
 
 ### Step 2 — Synthesize the verified dataset (provider + local GPU, ~$0 HF)
 - New generator `competition/wsgen.py`: for each layer-block of Qwen3-4B, sample
