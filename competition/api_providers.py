@@ -61,7 +61,9 @@ def chat(provider: str, model: str, messages: list[dict], max_tokens: int = 1024
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = json.loads(resp.read().decode())
-    choice = payload["choices"][0]["message"]["content"]
+    message = payload["choices"][0]["message"]
+    # reasoning-only routes return content=None with the text in `reasoning`
+    choice = message.get("content") or message.get("reasoning") or ""
     usage = payload.get("usage", {})
     return ApiResult(
         text=choice,
