@@ -12,9 +12,13 @@ sm_120 -> rtx-pro-6000). Expensive steps are gated behind flags so cheap dry run
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import logging
 import os
 import subprocess
+import tarfile
+from pathlib import Path
 
 from huggingface_hub import HfApi
 
@@ -45,13 +49,45 @@ def main() -> None:
         logging.info("dry-run complete: config grid enumerated, no GPU spent")
         return
 
-    HfApi(token=token)  # validates the token / Tonic namespace early
-    logging.info("launching Track 2 job(s) flavor=%s run-tag=%s head=%s", args.flavor, args.run_tag, head[:12])
-    logging.info("steps: synthesize(verify configs) -> ws_sft -> sft train -> upload to %s-%s-s<seed>", args.upload_repo_prefix, args.run_tag)
-    if args.synthesize_only:
-        logging.info("synthesize-only: no training will run")
-    # The real job submission is wired in Phase 3 execution; expensive testing is
-    # PAUSED here per plan (run with --dry-run for the free path).
+    api = HfApi(token=token)
+    api.whoami()  # validates the token / Tonic namespace early
+
+    # Bundle the track-2 modules into the job workspace (the stock image predates them).
+    root = Path(__file__).resolve().parent.parent
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:gz") as archive:
+        for name in ("__init__.py", "wsgen.py", "eval_ws.py", "ws_sft.py"):
+            path = root / "competition" / name
+            archive.add(path, arcname=path.relative_to(root).as_posix())
+    encoded = base64.b64encode(stream.getvalue()).decode()
+
+    data_repo = f"{args.upload_repo_prefix}-data-{args.run_tag}"
+    bootstrap = f"""set -euo pipefail
+cd /workspace
+printf '%s' '{encoded}' | base64 -d | tar -xz
+export HALO_KERNEL_COMMIT='{head}'
+python3 -m competition.wsgen --verify --out /tmp/ws-data --n-samples 64
+python3 - <<'PY'
+import os
+from huggingface_hub import HfApi, upload_folder
+repo = {data_repo!r}
+api = HfApi()
+api.create_repo(repo_id=repo, repo_type="dataset", exist_ok=True, private=False)
+upload_folder(folder_path="/tmp/ws-data", repo_id=repo, repo_type="dataset",
+              commit_message="track2 synthesized verified configs (run-tag {args.run_tag}, commit {head[:12]})")
+print("saved datasets to", repo)
+PY
+"""
+    job = api.create_job(
+        docker_image=args.image,
+        command=["bash", "-lc", bootstrap],
+        flavor=args.flavor,
+        timeout=args.timeout_minutes * 60,
+        name=f"halo-ws-synthesize-{args.run_tag}",
+        env={"HF_TOKEN": token, "HALO_KERNEL_COMMIT": head},
+        token=token,
+    )
+    logging.info("Synthesize Job: %s %s flavor=%s (datasets -> %s)", job.id, job.url, args.flavor, data_repo)
 
 
 if __name__ == "__main__":

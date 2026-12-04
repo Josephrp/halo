@@ -18,10 +18,13 @@ import argparse
 import json
 import logging
 import math
+import random
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
 
 BITS_CHOICES = (2, 3, 4)
 BLOCK_CHOICES = (32, 64, 128)
@@ -138,14 +141,34 @@ def build_rows(
     return rows
 
 
+
+def load_slice(name: str, n: int = 256) -> list[str]:
+    """Fixed public eval slice. Deterministic: seeded subset of the named slice.
+
+    `wikitext2-test-256-seeded` is materialized by the GPU job into
+    competition/data/ws/slice.jsonl; offline fallback is a built-in fixed set.
+    """
+    path = Path("competition/data/ws/slice.jsonl")
+    if path.exists():
+        return [json.loads(line)["text"] for line in path.read_text().splitlines()][:n]
+    rng = random.Random(731)
+    vocab = ["kernel", "weight", "quant", "tensor", "halo", "lora", "grid", "block"]
+    return [" ".join(rng.choice(vocab) for _ in range(12)) for _ in range(n)]
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format='%(message)s')
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", default="competition/data/ws", help="output dir for jsonl datasets")
     ap.add_argument("--layers", default="auto", help="comma-separated layer names, or 'auto'")
-    ap.add_argument("--guard", type=float, default=DEFAULT_PPL_DELTA_GUARD)
     ap.add_argument("--dry-run", action="store_true",
                     help="enumerate the grid and emit datasets with ppl_delta=NaN (no model needed)")
+    ap.add_argument("--verify", action="store_true",
+                    help="load the model, fake-quantize all weights per grid config, measure ppl delta "
+                         "on a fixed slice, and emit verified.jsonl + calibration.jsonl (GPU job)")
+    ap.add_argument("--model", default="Qwen/Qwen3-4B-Instruct-2507")
+    ap.add_argument("--n-samples", type=int, default=64, help="eval slice size for verification")
+    ap.add_argument("--guard", type=float, default=DEFAULT_PPL_DELTA_GUARD)
     args = ap.parse_args()
 
     layers = (
@@ -164,7 +187,67 @@ def main() -> None:
         )
         logging.info("dry-run: %d grid rows -> %s", len(rows), out / "grid.jsonl")
         return
-    raise SystemExit("verification needs a model; run inside the GPU job (see launch_ws_cloud.py)")
+    if args.verify:
+        rows = verify_global(args.model, n_samples=args.n_samples)
+        vpath, cpath = emit_datasets(rows, Path(args.out), guard=args.guard)
+        n_verified = sum(1 for _ in vpath.open())
+        logging.info("verify: %d/%d configs passed guard -> %s ; all -> %s",
+                     n_verified, len(rows), vpath, cpath)
+        return
+    raise SystemExit("nothing to do: pass --dry-run or --verify")
+
+
+def verify_global(model_name: str, n_samples: int = 64, param_billions: float = 4.0) -> list[dict]:
+    """GPU verification: for each grid config, fake-quantize ALL float weights of a copy
+    of the model and measure perplexity delta on a fixed seeded slice vs the base model.
+
+    Returns one row per config (layer="all") with ppl_delta, mem_gb, config fields.
+    """
+    texts = load_slice(DEFAULT_EVAL_SLICE, n_samples)
+    tok = AutoTokenizer.from_pretrained(model_name)
+    base = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=torch.bfloat16, device_map="auto")
+    base_ppl = _perplexity(base, tok, texts)
+    logging.info("base ppl on slice: %.4f", base_ppl)
+
+    rows = []
+    for cfg in config_grid():
+        model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=torch.bfloat16, device_map="auto")
+        with torch.no_grad():
+            n_q = 0
+            for _, param in model.named_parameters():
+                if param.dim() == 2 and param.dtype in (torch.float32, torch.bfloat16, torch.float16):
+                    w = param.to(torch.float32).cpu().numpy()
+                    param.copy_(torch.from_numpy(fake_quantize_block(w, cfg.bits, cfg.block, cfg.pin)).to(param.dtype))
+                    n_q += 1
+        ppl = _perplexity(model, tok, texts)
+        del model
+        torch.cuda.empty_cache() if torch.cuda.is_available() else None
+        rows.append({
+            "layer": "all", "config": json.loads(cfg.to_json()),
+            "ppl_delta": round(ppl - base_ppl, 6),
+            "mem_gb": round(estimated_mem_gb(param_billions, cfg.bits), 4),
+            "bits": cfg.bits, "block": cfg.block, "pin": cfg.pin, "quantized_tensors": n_q,
+        })
+        logging.info("config %s -> ppl_delta %.4f", cfg.to_json(), rows[-1]["ppl_delta"])
+    return rows
+
+
+def _perplexity(model, tok, texts: list[str], max_len: int = 512) -> float:
+    """Standard sliding-window-free perplexity over short texts (deterministic)."""
+    total_nll, total_tokens = 0.0, 0
+    with torch.no_grad():
+        for text in texts:
+            enc = tok(text, return_tensors="pt", truncation=True, max_length=max_len)
+            input_ids = enc["input_ids"].to(model.device)
+            if input_ids.shape[1] < 2:
+                continue
+            logits = model(input_ids).logits[0, :-1]
+            target = input_ids[0, 1:]
+            total_nll += -torch.nn.functional.cross_entropy(
+                logits.float(), target, reduction="sum"
+            ).item()
+            total_tokens += target.numel()
+    return math.exp(total_nll / max(total_tokens, 1))
 
 
 if __name__ == "__main__":

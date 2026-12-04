@@ -12,30 +12,14 @@ import argparse
 import hashlib
 import json
 import logging
-import random
-from pathlib import Path
 
 from competition.wsgen import (
     DEFAULT_EVAL_SLICE,
     QuantConfig,
     estimated_mem_gb,
+    load_slice,
     quant_error,
 )
-
-
-def load_slice(name: str, n: int = 256) -> list[str]:
-    """Fixed public eval slice. Deterministic: seeded shuffle of the named slice.
-
-    `wikitext2-test-256-seeded` is a seeded 256-sample subset of WikiText-2 test,
-    materialized by the GPU job into competition/data/ws/slice.jsonl; offline fallback
-    is a built-in tiny fixed set so the command always runs.
-    """
-    path = Path("competition/data/ws/slice.jsonl")
-    if path.exists():
-        return [json.loads(line)["text"] for line in path.read_text().splitlines()][:n]
-    rng = random.Random(731)
-    vocab = ["kernel", "weight", "quant", "tensor", "halo", "lora", "grid", "block"]
-    return [" ".join(rng.choice(vocab) for _ in range(12)) for _ in range(n)]
 
 
 def perplexity_proxy(texts: list[str], cfg: QuantConfig | None, seed: int = 731) -> float:
