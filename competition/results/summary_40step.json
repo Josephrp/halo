@@ -1,0 +1,98 @@
+{
+  "run": "HF Jobs trainer 6b11ed549a452457e1864041 (COMPLETED, 8418s) + server 6b11ed539a452457e186403f, rtx-pro-6000 x2, commit 1d36d3ee",
+  "config": "Qwen3-4B-Instruct-2507 LoRA GRPO, seeds 731/732/733 x alpha {0, 0.5}, 40 steps, 64 train / 8 holdout, family-disjoint holdout (--holdout-families 2), gens=2, batch=2, max_tokens=1024",
+  "evals": [
+    {
+      "seed": "731",
+      "arm": "base",
+      "mean_reward": 0.245,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "731",
+      "arm": "alpha=0",
+      "mean_reward": 0.246,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "731",
+      "arm": "alpha=0.5",
+      "mean_reward": 0.249,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "732",
+      "arm": "base",
+      "mean_reward": 0.287,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "732",
+      "arm": "alpha=0",
+      "mean_reward": 0.255,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "732",
+      "arm": "alpha=0.5",
+      "mean_reward": 0.217,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "733",
+      "arm": "base",
+      "mean_reward": 0.248,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "733",
+      "arm": "alpha=0",
+      "mean_reward": 0.253,
+      "pass@1": 1.0
+    },
+    {
+      "seed": "733",
+      "arm": "alpha=0.5",
+      "mean_reward": 0.231,
+      "pass@1": 1.0
+    }
+  ],
+  "traces": {
+    "count": 72,
+    "path": "competition/results/kernel_traces_40step.jsonl",
+    "fields": [
+      "case",
+      "commit",
+      "completion",
+      "family",
+      "full_seconds",
+      "job_id",
+      "prompt",
+      "proxy_pass_full_fail",
+      "proxy_seconds",
+      "proxy_verdict",
+      "seed",
+      "source",
+      "ts",
+      "verdict"
+    ]
+  },
+  "train_reward_steps": 240,
+  "train_reward_max": 0.3693,
+  "train_reward_nonzero_frac": 0.9916666666666667,
+  "eval_all_pass": 72,
+  "eval_proxy_pass_full_fail": 0,
+  "full_seconds_mean": 11.6,
+  "proxy_seconds_mean": 11.21,
+  "families": {
+    "731|matmul_small": 12,
+    "731|vec_scale_relu": 12,
+    "732|sum_reduce": 12,
+    "732|vec_scale_relu": 12,
+    "733|matmul_small": 12,
+    "733|vec_scale_relu": 12
+  },
+  "job_id": [
+    "6b11ed549a452457e1864041"
+  ]
+}
