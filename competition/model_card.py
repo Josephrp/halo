@@ -105,7 +105,7 @@ def render_kernel_vcv_card(
     tag = f"-{run_tag}" if run_tag else ""
     repo_id = f"Tonic/halo-kernel-vcv{tag}-s{seed}-a{alpha.replace('.', 'p')}"
     return CARD_TEMPLATE.format(
-        title=f"halo-kernel-vcv-s{seed}-a{alpha.replace('.', 'p')}",
+        title=f"halo-kernel-vcv{tag}-s{seed}-a{alpha.replace('.', 'p')}",
         base_model=base_model,
         seed=seed,
         alpha=alpha,
