@@ -16,7 +16,6 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
-import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -97,12 +96,12 @@ def train_grpo(upload_repo: str = OUT_REPO):
                    TRACKIO_SPACE_ID="Tonic/halo-kernel-grpo-trackio")
         env.pop("PYTHONHOME", None)
         env.pop("VIRTUAL_ENV", None)
-        probe = subprocess.run([sys.executable, "-c", "import trl"], capture_output=True, env=env, cwd="/workspace")
+        probe = subprocess.run(["/usr/bin/python3", "-c", "import trl"], capture_output=True, env=env, cwd="/workspace")
         if probe.returncode != 0:
-            logging.info("trl missing in %s; installing at runtime", sys.executable)
-            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "trl==1.14.2"], check=True, env=env, cwd="/workspace")
-        logging.info("trainer python: %s", sys.executable)
-        subprocess.run([sys.executable, "-m", "competition.train_kernel_vcv", str(recipe_path)],
+            logging.info("trl missing; installing into /usr/bin/python3 at runtime")
+            subprocess.run(["/usr/bin/python3", "-m", "pip", "install", "--quiet", "--break-system-packages", "trl==1.14.2"], check=True, env=env, cwd="/workspace")
+        logging.info("trainer python: /usr/bin/python3")
+        subprocess.run(["/usr/bin/python3", "-m", "competition.train_kernel_vcv", str(recipe_path)],
                        cwd="/workspace", check=True, env=env)
 
         # 5. holdout eval against the live server
