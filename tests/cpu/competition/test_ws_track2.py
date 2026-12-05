@@ -7,14 +7,13 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from competition.wsgen import _perplexity
-
 from competition.eval_ws import evaluate, perplexity_proxy
 from competition.ws_sft import build_sft
 from competition.wsgen import (
     BITS_CHOICES,
     BLOCK_CHOICES,
     QuantConfig,
+    _perplexity,
     build_rows,
     config_grid,
     emit_datasets,
