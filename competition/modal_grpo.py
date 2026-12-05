@@ -1,0 +1,114 @@
+"""Track 1 GRPO (warm-started from the Modal SFT adapter) on Modal, one A100-40GB.
+
+Run from the repo root:
+  set -a; . scratchpad/modal.env; set +a; export MODAL_IMAGE_BUILDER_VERSION=2025.06
+  modal run competition/modal_grpo.py
+
+One container runs SGLang (4B, mem-fraction 0.45) + the VCV trainer (LoRA) side by side,
+rollout over localhost:30000 — no HF Jobs spend. Downloads the SFT adapter from
+Tonic/halo-kernel-sft-r1, generates kernelgen2 cases (seed 731), trains 30 steps alpha=0,
+evaluates on the holdout split against the live server, uploads the arm to
+Tonic/halo-kernel-grpo-r1-s731-a0.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import subprocess
+import time
+import urllib.request
+from pathlib import Path
+
+import modal
+import yaml
+from huggingface_hub import HfApi, snapshot_download, upload_folder
+
+SFT_REPO = "Tonic/halo-kernel-sft-r1"
+OUT_REPO = "Tonic/halo-kernel-grpo-r1-s731-a0"
+SEED = 731
+STEPS = 30
+
+app = modal.App("halo-kernel-grpo")
+image = (
+    modal.Image.from_registry("public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0")
+    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .add_local_dir("competition", "/workspace/competition")
+    .add_local_dir("examples", "/workspace/examples")
+)
+
+
+def _wait_health(url: str, tries: int = 120) -> None:
+    for _ in range(tries):
+        try:
+            urllib.request.urlopen(url, timeout=5)
+            return
+        except Exception:
+            time.sleep(5)
+    raise RuntimeError(f"rollout server not healthy at {url}")
+
+
+@app.function(gpu="A100-40GB", image=image, secrets=[modal.Secret.from_name("halo-hf")], timeout=10800)
+def train_grpo(upload_repo: str = OUT_REPO):
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    # 1. SFT warm-start adapter
+    adapter_dir = snapshot_download(SFT_REPO, allow_patterns=["checkpoint-10/adapter_*", "checkpoint-10/*.json", "checkpoint-10/*.jinja"])
+    adapter_dir = str(Path(adapter_dir) / "checkpoint-10")
+    logging.info("sft adapter at %s", adapter_dir)
+
+    # 2. fresh kernel cases (seed 731)
+    subprocess.run(
+        ["python", "-m", "competition.kernelgen2", "--output", "competition/data/kernels",
+         "--device", "cuda", "--train", "24", "--holdout", "8", "--seed", str(SEED),
+         "--holdout-families", "2"],
+        cwd="/workspace", check=True,
+    )
+
+    # 3. rollout server (SGLang, base model; trainer weights sync every step)
+    server = subprocess.Popen(
+        ["python", "-m", "sglang.launch_server", "--model-path", "Qwen/Qwen3-4B-Instruct-2507",
+         "--host", "0.0.0.0", "--port", "30000", "--mem-fraction-static", "0.45",
+         "--tool-call-parser", "qwen25", "--moe-runner-backend", "triton"],
+        cwd="/workspace",
+    )
+    try:
+        _wait_health("http://localhost:30000/health")
+        logging.info("sglang healthy")
+
+        # 4. trainer config: vcv recipe, warm start, 30 steps, localhost rollout
+        recipe = yaml.safe_load(Path("examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
+        recipe["model_name_or_path"] = adapter_dir
+        recipe["rollout_server_url"] = "http://localhost:30000"
+        recipe["max_steps"] = STEPS
+        recipe["save_steps"] = STEPS
+        recipe["output_dir"] = "/tmp/halo-kernel-grpo-r1"
+        recipe["dataset"] = ["competition/data/kernels/train.jsonl"]
+        recipe_path = Path("/tmp/grpo-modal.yaml")
+        recipe_path.write_text(yaml.safe_dump(recipe))
+
+        env = dict(os.environ, VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED))
+        subprocess.run(["torchrun", "--nproc_per_node=1", "-m", "competition.train_kernel_vcv", str(recipe_path)],
+                       cwd="/workspace", check=True, env=env)
+
+        # 5. holdout eval against the live server
+        eval_env = dict(os.environ, EVAL_URL="http://localhost:30000/v1", HALO_KERNEL_SEED=str(SEED))
+        subprocess.run(
+            ["python", "-m", "competition.eval_kernel", "--base_url", "http://localhost:30000/v1",
+             "--model", adapter_dir, "--holdout", "8", "--seed", str(SEED)],
+            cwd="/workspace", check=True, env=eval_env,
+        )
+    finally:
+        server.terminate()
+
+    # 6. upload the arm
+    api = HfApi()
+    api.create_repo(repo_id=upload_repo, repo_type="model", exist_ok=True, private=False)
+    upload_folder(folder_path="/tmp/halo-kernel-grpo-r1", repo_id=upload_repo, repo_type="model",
+                  commit_message=f"track1 GRPO warm-started from SFT, seed {SEED}, 30 steps, alpha=0 (Modal A100)")
+    logging.info("uploaded to %s", upload_repo)
+    return upload_repo
+
+
+if __name__ == "__main__":
+    with app.run():
+        logging.info("%s", train_grpo.remote())
