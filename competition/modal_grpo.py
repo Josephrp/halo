@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -33,6 +34,7 @@ app = modal.App("halo-kernel-grpo")
 image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0")
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .pip_install("trl==1.14.2")
     .add_local_dir("competition", "/workspace/competition")
     .add_local_dir("examples/grpo/environmental/kernel", "/workspace/examples/grpo/environmental/kernel")
     .add_local_dir("halo", "/workspace/halo")
@@ -91,14 +93,15 @@ def train_grpo(upload_repo: str = OUT_REPO):
 
         env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED),
                    MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0")
-        try:
-            subprocess.run(["/usr/bin/python", "-m", "competition.train_kernel_vcv", str(recipe_path)],
-                           cwd="/workspace", check=True, env=env)
-        except subprocess.CalledProcessError:
-            diag = subprocess.run(["/usr/bin/python", "-c", "import sys; print(sys.executable); print(sys.path)"],
-                                  capture_output=True, text=True, cwd="/workspace", env=env)
-            logging.error("trainer failed; diag exe=%s path=%s err=%s", diag.stdout.strip(), "", diag.stderr.strip()[-300:])
-            raise
+        env.pop("PYTHONHOME", None)
+        env.pop("VIRTUAL_ENV", None)
+        probe = subprocess.run([sys.executable, "-c", "import trl"], capture_output=True, env=env, cwd="/workspace")
+        if probe.returncode != 0:
+            logging.info("trl missing in %s; installing at runtime", sys.executable)
+            subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "trl==1.14.2"], check=True, env=env, cwd="/workspace")
+        logging.info("trainer python: %s", sys.executable)
+        subprocess.run([sys.executable, "-m", "competition.train_kernel_vcv", str(recipe_path)],
+                       cwd="/workspace", check=True, env=env)
 
         # 5. holdout eval against the live server
         eval_env = dict(os.environ, EVAL_URL="http://localhost:30000/v1", HALO_KERNEL_SEED=str(SEED))
