@@ -81,7 +81,8 @@ def train_grpo(upload_repo: str = OUT_REPO):
 
         # 4. trainer config: vcv recipe, warm start, 30 steps, localhost rollout
         recipe = yaml.safe_load(Path("/workspace/examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
-        recipe["model_name_or_path"] = adapter_dir
+        recipe["model_name_or_path"] = "Qwen/Qwen3-4B-Instruct-2507"
+        recipe["resume_from_checkpoint"] = adapter_dir  # warm start from SFT LoRA checkpoint
         recipe["rollout_server_url"] = "http://localhost:30000"
         recipe["report_to"] = ["trackio"]
         recipe["max_steps"] = STEPS
