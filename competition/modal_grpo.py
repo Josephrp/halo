@@ -32,7 +32,7 @@ STEPS = 30
 
 app = modal.App("halo-kernel-grpo")
 image = (
-    modal.Image.from_registry("cr.hf.co/tonic/halo-grpo:v10")  # HF container registry: halo sglang base + trl pinned into /usr/bin/python3
+    modal.Image.from_registry("cr.hf.co/tonic/halo-grpo:v11")  # HF container registry: halo sglang base + trl pinned into /usr/bin/python3
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .pip_install("trl==1.14.2")
     .add_local_dir("competition", "/workspace/competition")
@@ -84,6 +84,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe = yaml.safe_load(Path("/workspace/examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
         recipe["model_name_or_path"] = adapter_dir
         recipe["rollout_server_url"] = "http://localhost:30000"
+        recipe["report_to"] = ["trackio"]
         recipe["max_steps"] = STEPS
         recipe["save_steps"] = STEPS
         recipe["output_dir"] = "/tmp/halo-kernel-grpo-r1"
@@ -92,7 +93,8 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe_path.write_text(yaml.safe_dump(recipe))
 
         env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED),
-                   MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0")
+                   MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0",
+                   TRACKIO_SPACE_ID="Tonic/halo-kernel-grpo-trackio")
         env.pop("PYTHONHOME", None)
         env.pop("VIRTUAL_ENV", None)
         probe = subprocess.run([sys.executable, "-c", "import trl"], capture_output=True, env=env, cwd="/workspace")
