@@ -34,6 +34,7 @@ image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:sglang-0.5.22-1.3.0")
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_dir("competition", "/workspace/competition")
+    .add_local_dir("examples/grpo/environmental/kernel", "/workspace/examples/grpo/environmental/kernel")
     .add_local_dir("examples", "/workspace/examples")
 )
 
