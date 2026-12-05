@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 import os
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -88,7 +89,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe_path.write_text(yaml.safe_dump(recipe))
 
         env = dict(os.environ, VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED))
-        subprocess.run(["torchrun", "--nproc_per_node=1", "-m", "competition.train_kernel_vcv", str(recipe_path)],
+        subprocess.run([sys.executable, "-m", "torch.distributed.run", "--nproc_per_node=1", "-m", "competition.train_kernel_vcv", str(recipe_path)],
                        cwd="/workspace", check=True, env=env)
 
         # 5. holdout eval against the live server
