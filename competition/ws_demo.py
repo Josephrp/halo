@@ -180,7 +180,7 @@ def demo(
             if enc["input_ids"].shape[1] < 2:
                 continue
             with torch.no_grad():
-                loss = m(**enc).loss
+                loss = m(**enc, labels=enc["input_ids"]).loss
             total += float(loss) * enc["input_ids"].shape[1]
             ntok += enc["input_ids"].shape[1]
         del m
