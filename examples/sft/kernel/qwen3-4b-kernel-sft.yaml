@@ -1,0 +1,37 @@
+# SFT — Qwen3-4B LoRA on sandbox-verified kernel solutions (Track 1).
+# Data: local messages-format jsonl built from Tonic/halo-kernel-teacher-data/sft.jsonl
+# (verified-only teacher completions). On a 24 GB L4 use batch 1 / accum 16 (~12.8 GiB peak).
+
+model_name_or_path: Qwen/Qwen3-4B-Instruct-2507
+
+dataset:
+- /tmp/kernel-sft-messages.jsonl
+conversation_field: messages
+assistant_message_template: "<|im_start|>assistant\n"
+
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+- q_proj
+- k_proj
+- v_proj
+- o_proj
+
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+num_train_epochs: 2.0
+gradient_accumulation_steps: 16
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 8
+bf16: true
+save_strategy: steps
+save_steps: 50
+logging_steps: 5
+seed: 731
+data_seed: 731
+output_dir: /tmp/halo-kernel-sft-r1
+report_to: none
