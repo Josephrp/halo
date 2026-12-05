@@ -77,7 +77,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
         logging.info("sglang healthy")
 
         # 4. trainer config: vcv recipe, warm start, 30 steps, localhost rollout
-        recipe = yaml.safe_load(Path("examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
+        recipe = yaml.safe_load(Path("/workspace/examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
         recipe["model_name_or_path"] = adapter_dir
         recipe["rollout_server_url"] = "http://localhost:30000"
         recipe["max_steps"] = STEPS
