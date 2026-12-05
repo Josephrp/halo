@@ -35,6 +35,8 @@ image = (
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .add_local_dir("competition", "/workspace/competition")
     .add_local_dir("examples/grpo/environmental/kernel", "/workspace/examples/grpo/environmental/kernel")
+    .add_local_dir("halo", "/workspace/halo")
+    .add_local_dir("scripts", "/workspace/scripts")
     .add_local_dir("examples", "/workspace/examples")
 )
 
