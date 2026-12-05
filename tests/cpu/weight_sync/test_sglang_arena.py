@@ -1,0 +1,237 @@
+#!/usr/bin/env python
+"""The SGLang weight-sync client's device staging and deferred settle. The engine acknowledges a chunk before the
+sender's kernels retire, and waiting for them would serialize chunks, yet a peer that never joins must stay bounded."""
+
+import contextlib
+
+import pytest
+import torch
+
+import halo.weight_sync.clients.sglang as sglang_module
+import halo.weight_sync.staging as staging_module
+from halo.weight_sync.clients.sglang import SGLangWeightSyncClient
+from halo.weight_sync.transport import c10d_group
+from tests.common.weight_sync import offline_client
+
+_BUDGET = 4096
+
+
+class _FakeStream:
+    def __init__(self):
+        self.waited_on: list = []
+
+    def wait_stream(self, other):
+        self.waited_on.append(other)
+
+
+class _FakeEvent:
+    def __init__(self):
+        self.stream = None
+
+    def record(self, stream):
+        self.stream = stream
+
+
+class _PendingEvent:
+    def query(self) -> bool:
+        return False
+
+
+class _StreamContexts:
+    def __init__(self):
+        self.active = [_FakeStream()]
+
+    def current(self, device=None):
+        return self.active[-1]
+
+    @contextlib.contextmanager
+    def enter(self, stream):
+        self.active.append(stream)
+        try:
+            yield
+        finally:
+            self.active.pop()
+
+
+@pytest.fixture
+def streams() -> _StreamContexts:
+    return _StreamContexts()
+
+
+@pytest.fixture
+def client(monkeypatch, streams):
+    """The arena, the settle bookkeeping and the failure path run as in production."""
+    handle = offline_client(SGLangWeightSyncClient)
+    handle._sync_device = torch.device("cpu")
+    handle._transport = (object(), None)
+    handle._send_stream = _FakeStream()
+    monkeypatch.setattr(staging_module, "WEIGHT_SYNC_CHUNK_BYTES", _BUDGET)
+    monkeypatch.setattr(torch.cuda, "stream", streams.enter)
+    monkeypatch.setattr(torch.cuda, "current_stream", streams.current)
+    monkeypatch.setattr(torch.cuda, "Event", _FakeEvent)
+    monkeypatch.setattr(handle, "request", lambda method, path, **kwargs: None)
+    monkeypatch.setattr(handle, "_lift_pause", lambda timeout, context: None)
+    return handle
+
+
+_DRAIN_DEADLINE = 1234.5
+
+
+def _settle_probe(monkeypatch) -> list:
+    settled: list = []
+    monkeypatch.setattr(sglang_module, "CHUNK_SYNC_TIMEOUT_S", _DRAIN_DEADLINE)
+    monkeypatch.setattr(
+        sglang_module,
+        "bounded_event_sync",
+        lambda event, timeout_s, what, abort: settled.append((event, timeout_s)),
+    )
+    return settled
+
+
+def _expired(waited: list):
+    def expired(stream, timeout_s, what, abort):
+        waited.append((stream, timeout_s))
+        abort()
+        raise RuntimeError(f"{what} did not complete")
+
+    return expired
+
+
+def test_chunks_are_uploaded_into_one_arena_sized_to_the_budget(client):
+    """Per-tensor device allocations churn the allocator on the critical path and, once freed with a pending NCCL
+    event, block the next upload inside the allocator."""
+    stager = client._stager
+    first = [torch.arange(6, dtype=torch.bfloat16).reshape(2, 3), torch.full((5,), 2.5, dtype=torch.float32)]
+
+    staged = stager.stage([(f"w{i}", tensor) for i, tensor in enumerate(first)])
+    assert stager.staged_bytes == _BUDGET, "the arena is sized to the chunk budget, not to the chunk"
+    base = staged.wire[0].untyped_storage().data_ptr()
+    for view, tensor in zip(staged.wire, first, strict=True):
+        assert view.dtype == tensor.dtype and view.shape == tensor.shape
+        assert torch.equal(view, tensor)
+        assert view.untyped_storage().data_ptr() == base, "a view outside the arena"
+
+    oversized = torch.zeros(_BUDGET + 1, dtype=torch.uint8)
+    staged = stager.stage([("big", oversized)])
+    assert stager.staged_bytes > _BUDGET, "a tensor above the budget must grow the arena"
+    assert torch.equal(staged.wire[0], oversized)
+
+
+def test_a_chunks_sends_are_settled_two_chunks_later_not_before_the_next_declaration(client, monkeypatch):
+    settled = _settle_probe(monkeypatch)
+    broadcasts: list[torch.Tensor] = []
+    monkeypatch.setattr(sglang_module.dist, "broadcast", lambda tensor, src, group: broadcasts.append(tensor.clone()))
+    chunks = [[(f"w{index}", torch.full((3,), float(index), dtype=torch.bfloat16))] for index in range(3)]
+
+    client._broadcast_chunk(chunks[0], final=False)
+    first = client._inflight[-1]
+    assert isinstance(first, _FakeEvent) and first.stream is client._send_stream, (
+        "the chunk's event must be recorded on the send stream"
+    )
+    assert len(broadcasts) == 1, "the chunk's tensor was not broadcast"
+    assert settled == [], "the first chunk's sends were waited for before anything else was declared"
+    arena = client._stager.staged_bytes
+
+    client._broadcast_chunk(chunks[1], final=False)
+    assert settled == [], "the second chunk's declaration waited on the first chunk's sends"
+    assert client._stager.staged_bytes == arena, "a chunk that fits must reuse the arena"
+
+    client._broadcast_chunk(chunks[2], final=False)
+    assert settled == [(first, _DRAIN_DEADLINE)], "the third chunk did not settle the first chunk's sends"
+    assert [tensor.tolist() for tensor in broadcasts] == [[0.0] * 3, [1.0] * 3, [2.0] * 3], (
+        "broadcasts must carry each chunk's values in declared order"
+    )
+
+
+def test_a_chunk_that_fails_mid_upload_drains_the_stream_and_aborts_on_deadline(client, monkeypatch):
+    """A broadcast raising before the chunk's event is recorded leaves the engine's workers parked in the broadcasts it
+    declared. Without the abort at the deadline, the reconnect's destroy blocks forever behind them."""
+
+    def failing_broadcast(tensor, src, group):
+        raise RuntimeError("NCCL error: invalid argument")
+
+    monkeypatch.setattr(sglang_module.dist, "broadcast", failing_broadcast)
+    aborted: list = []
+    monkeypatch.setattr(c10d_group.c10d, "_abort_process_group", aborted.append)
+    waited: list = []
+    monkeypatch.setattr(sglang_module, "bounded_stream_sync", _expired(waited))
+    previous = _FakeEvent()
+    client._inflight.append(previous)  # the previous chunk, still in flight on the same peer
+
+    with pytest.raises(RuntimeError, match="did not complete"):
+        client._broadcast_chunk([("w", torch.ones(3, dtype=torch.bfloat16))], final=False)
+
+    assert aborted == [client._transport[0]], "the failure path did not abort the weight-update group"
+    assert client._aborted and not client._inflight
+    assert waited == [(client._send_stream, sglang_module.CLEANUP_TIMEOUT_S)], (
+        "the failure path must drain the whole send stream, not the previous chunk's event, under the "
+        f"cleanup deadline rather than the drain deadline (waited on {waited})"
+    )
+    with pytest.raises(RuntimeError, match="aborted"):
+        client._start_engine_update()
+
+
+def test_a_drain_deadline_on_the_failure_path_still_reports_the_engines_own_error(client, monkeypatch):
+    """The engine rejecting the chunk is what usually leaves a broadcast spinning, so its error is the one to raise."""
+
+    def rejected(method, path, **kwargs):
+        raise RuntimeError("HTTP 500: the engine refused the declared shapes")
+
+    monkeypatch.setattr(client, "request", rejected)
+
+    def failing_broadcast(tensor, src, group):
+        raise RuntimeError("NCCL error: peer answered with an error")
+
+    monkeypatch.setattr(sglang_module.dist, "broadcast", failing_broadcast)
+    monkeypatch.setattr(c10d_group.c10d, "_abort_process_group", lambda group: None)
+    monkeypatch.setattr(sglang_module, "bounded_stream_sync", _expired([]))
+
+    with pytest.raises(RuntimeError, match="refused the declared shapes") as excinfo:
+        client._broadcast_chunk([("w", torch.ones(3, dtype=torch.bfloat16))], final=False)
+    assert "/update_weights_from_distributed" in str(excinfo.value), "the failing engine route is not named"
+    assert client._aborted, "the deadline must still have aborted the group"
+
+
+def _stage_the_next_chunk(client) -> None:
+    client.send_staged(client._stager.stage([("w", torch.ones(3, dtype=torch.bfloat16))]))
+
+
+def _end_the_sync(client) -> None:
+    client.release_send_buffers()
+
+
+@pytest.mark.parametrize("settle", [_stage_the_next_chunk, _end_the_sync], ids=["next-chunk", "end-of-sync"])
+def test_a_deferred_settle_that_passes_the_drain_deadline_aborts_the_group(client, monkeypatch, settle):
+    """The settle is the only host wait on a chunk's sends once the engine acknowledged it. Without the abort the
+    client is not retired and the reconnect's destroy blocks behind the spinning kernels."""
+    monkeypatch.setattr(sglang_module, "CHUNK_SYNC_TIMEOUT_S", 0.0)
+    aborted: list = []
+    monkeypatch.setattr(c10d_group.c10d, "_abort_process_group", aborted.append)
+    client._inflight.extend(_PendingEvent() for _ in range(sglang_module._INFLIGHT_CHUNKS))
+
+    with pytest.raises(RuntimeError, match="weight broadcast did not complete"):
+        settle(client)
+
+    assert aborted == [client._transport[0]], "the settle deadline did not abort the weight-update group"
+    assert client._aborted, "an aborted group must keep close from destroying it"
+    with pytest.raises(RuntimeError, match="aborted"):
+        client._start_engine_update()
+
+
+def test_the_end_of_a_sync_settles_the_outstanding_sends_and_drops_the_arena(client, monkeypatch):
+    settled = _settle_probe(monkeypatch)
+    client._stager.stage([("w", torch.ones(3, dtype=torch.bfloat16))])
+    pending = [_FakeEvent(), _FakeEvent()]
+    client._inflight.extend(pending)
+    assert client._stager.staged_bytes, "nothing was uploaded — the test would be vacuous"
+
+    client._finish_engine_update([])
+
+    assert settled == [(event, _DRAIN_DEADLINE) for event in pending], (
+        "every outstanding chunk's sends must be settled before the arena is released"
+    )
+    assert client._stager.staged_bytes == 0 and not client._inflight, "a finished sync left the arena pinned"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

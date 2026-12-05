@@ -1,0 +1,259 @@
+#!/usr/bin/env python
+
+from types import SimpleNamespace
+
+import pytest
+import torch
+import torch.nn as nn
+from transformers import AutoModelForCausalLM
+from transformers.models.deepseek_v4 import DeepseekV4Config
+from transformers.models.deepseek_v4.modeling_deepseek_v4 import DeepseekV4Experts
+
+from halo.data.collators.factory import select_data_collator
+from halo.distributed.expert_parallel.families.deepseek_v4 import EPDeepseekV4MoELayer
+from halo.distributed.expert_parallel.families.roster import MOE_LAYER_MAP
+from halo.kernels.fused_glu import GluCombine, clamped_silu_mul_eager, resolve_clamped_glu_mul
+from halo.model_loading.finalization import finalize_loaded_model
+from halo.models.attention.gpt_oss_sinks import SinksPolicy
+from halo.models.attention.selection import resolve_attn_implementation
+from halo.models.moe.balancing import resolve_balancing_mode
+from halo.models.moe.expert_layout import ExpertLayout
+from halo.models.moe.family_specs import find_moe_family_spec
+from halo.models.segment_markers import reject_compressed_kv_rows
+from tests.common.models import TINY_DSV4_CONFIG
+from tests.common.parallelism import single_process_ep_config
+from tests.common.tiny_models import randomize_tid2eid
+
+SEED = 1234
+COMPRESSED_KV_REFUSAL = "layers pool KV over windows cut at fixed indices"
+
+
+def _tiny_config(**overrides) -> DeepseekV4Config:
+    return DeepseekV4Config(**{**TINY_DSV4_CONFIG, **overrides})
+
+
+def _tiny_model(config: DeepseekV4Config | None = None):
+    torch.manual_seed(SEED)
+    model = AutoModelForCausalLM.from_config(config or _tiny_config())
+    randomize_tid2eid(model, seed=SEED)
+    return model.eval()
+
+
+def _bare_ep_layer(**attrs) -> EPDeepseekV4MoELayer:
+    layer = object.__new__(EPDeepseekV4MoELayer)
+    nn.Module.__init__(layer)
+    for name, value in attrs.items():
+        setattr(layer, name, value)
+    return layer
+
+
+def test_registrations():
+    assert MOE_LAYER_MAP["DeepseekV4SparseMoeBlock"] is EPDeepseekV4MoELayer
+    assert find_moe_family_spec("deepseek_v4") is EPDeepseekV4MoELayer.FAMILY
+    # Fused hub layout, no per-expert split; w1/w3/w2 is the spelling unfuse_moe_experts writes.
+    assert EPDeepseekV4MoELayer.FAMILY.expert_layout == ExpertLayout(per_expert_keys=("w1", "w3", "w2"))
+    assert EPDeepseekV4MoELayer.SUPPORTS_BIAS_BALANCING
+    assert EPDeepseekV4MoELayer.FAMILY.supports_routing_replay
+    assert EPDeepseekV4MoELayer.SEVERS_AUX_LOSS
+
+
+@pytest.mark.parametrize("requested", [None, "flash_attention_2", "sdpa", "flex_attention"])
+def test_every_requested_attention_resolves_to_eager(requested):
+    """No request reaches a kernel that drops its sink column or misreads its compressor's KV."""
+    assert find_moe_family_spec("deepseek_v4").eager_only_attention
+    resolved = resolve_attn_implementation(_tiny_config(), requested, torch.bfloat16, sinks_policy=SinksPolicy.LIVE)
+    assert resolved == "eager"
+
+
+def test_collator_factory_refuses_multi_document_rows():
+    """The CSA/HCA compressors cut KV windows at row indices while positions restart per document, so every later
+    document attends the row-start windows. Pinned behaviorally in ``test_deepseek_v4_packed_isolation.py``."""
+    config = _tiny_config()
+    config._attn_implementation = "eager"
+
+    class _Tok:  # the guard fires before any real tokenizer use
+        pad_token = "<pad>"
+        eos_token_id = 1
+
+    with pytest.raises(ValueError, match=COMPRESSED_KV_REFUSAL):
+        select_data_collator(train_on_completions_only=False, tokenizer=_Tok(), padding_free=True, model_config=config)
+    with pytest.raises(ValueError, match=COMPRESSED_KV_REFUSAL):
+        select_data_collator(train_on_completions_only=False, tokenizer=_Tok(), packing=True, model_config=config)
+    # Padded batches stay allowed (default TRL collator).
+    assert select_data_collator(train_on_completions_only=False, tokenizer=_Tok(), model_config=config) is None
+
+
+def _legacy_compress_ratios_config() -> DeepseekV4Config:
+    """The hub's legacy spelling: per-layer ``compress_ratios`` ints, no ``layer_types``."""
+    fields = {key: value for key, value in TINY_DSV4_CONFIG.items() if key != "layer_types"}
+    return DeepseekV4Config(**fields, compress_ratios=[0, 4, 128])
+
+
+@pytest.mark.parametrize(
+    "build, refused",
+    [
+        (_tiny_config, True),
+        (_legacy_compress_ratios_config, True),
+        (lambda: SimpleNamespace(model_type="v4_wrapper", get_text_config=_tiny_config), True),
+        (lambda: _tiny_config(layer_types=["sliding_attention"] * 3), False),
+    ],
+    ids=["layer-types", "legacy-compress-ratios", "wrapper", "no-compressed-layer"],
+)
+def test_the_refusal_follows_the_compressed_layer_types(build, refused):
+    """The refusal reads the layer kinds, not the model type.
+    A V4 stack with no compressed layer is isolated by its masked attention alone, so it packs."""
+    config = build()
+    if refused:
+        with pytest.raises(ValueError, match=COMPRESSED_KV_REFUSAL):
+            reject_compressed_kv_rows(config, "packing")
+    else:
+        reject_compressed_kv_rows(config, "packing")
+
+
+def test_clamped_glu_matches_hf_apply_gate():
+    """A missed clamp silently diverges only on out-of-range activations."""
+    config = _tiny_config()
+    experts = DeepseekV4Experts(config)
+    torch.manual_seed(SEED)
+    # Scale up so the clamps engage (|x| > swiglu_limit); a formula missing the clamp would pass on small inputs.
+    gate_up = torch.randn(64, 2 * config.moe_intermediate_size) * 3 * config.swiglu_limit
+    expected = experts._apply_gate(gate_up)
+    gate, up = gate_up.chunk(2, dim=-1)
+
+    assert (gate.abs() > config.swiglu_limit).any(), "test inputs must exceed the clamp limit"
+
+    assert torch.allclose(clamped_silu_mul_eager(gate, up, config.swiglu_limit), expected, atol=1e-6)
+
+    # The compiled SiLU combine and the eager fallback a non-SiLU gate takes, as _adopt_expert_compute latches them.
+    for hidden_act in ("silu", "gelu"):
+        act_experts = DeepseekV4Experts(_tiny_config(hidden_act=hidden_act))
+        layer = _bare_ep_layer(
+            _fused_glu_mul=resolve_clamped_glu_mul(act_experts.act_fn, config.swiglu_limit, clamp_activated=False)
+        )
+        out = layer._glu_combine(gate, up)
+        assert torch.allclose(out, act_experts._apply_gate(gate_up), atol=1e-6), f"{hidden_act} combine diverged"
+
+    # Dropping the clamp must change the output on these inputs.
+    assert not torch.allclose(experts.act_fn(gate) * up, expected)
+
+
+def _real_moe_layer(hidden_act: str) -> EPDeepseekV4MoELayer:
+    config = _tiny_config(hidden_act=hidden_act)
+    block = next(layer.mlp for layer in _tiny_model(config).model.layers if not getattr(layer.mlp, "is_hash", True))
+    return EPDeepseekV4MoELayer(block, single_process_ep_config(config.n_routed_experts)).cpu()
+
+
+def test_real_block_delivers_non_neutral_routing_knobs():
+    """A routing knob that moves upstream falls to its ``getattr`` default and silently unscales routed weights."""
+    config = _tiny_config(routed_scaling_factor=2.5)
+    block = next(layer.mlp for layer in _tiny_model(config).model.layers if not getattr(layer.mlp, "is_hash", True))
+    layer = EPDeepseekV4MoELayer(block, single_process_ep_config(config.n_routed_experts)).cpu()
+    assert layer.routed_scaling_factor == 2.5, "scaling fell back to its default — routed weights silently unscaled"
+
+
+@pytest.mark.parametrize(("hidden_act", "fused"), [("silu", True), ("gelu", False)])
+def test_the_real_constructor_arms_the_compiled_silu_path(hidden_act, fused, monkeypatch):
+    """Only the real ``__init__`` pins which branch production takes, since the test above latches it by hand.
+    A nominal `isinstance(act_fn, nn.SiLU)` answers False for both rows (`ACT2FN["silu"]` is a `SiLUActivation`),
+    disarming the kernel with no numerical trace."""
+    calls: list[float] = []
+    real_call = GluCombine.__call__
+
+    def spy(combine, gate, up):
+        calls.append(combine.limit)
+        return real_call(combine, gate, up)
+
+    monkeypatch.setattr(GluCombine, "__call__", spy)
+    layer = _real_moe_layer(hidden_act)
+    assert (layer._fused_glu_mul == GluCombine.clamped_silu(layer.limit)) is fused
+
+    torch.manual_seed(SEED)
+    gate, up = torch.randn(16, 8) * 3 * layer.limit, torch.randn(16, 8) * 3 * layer.limit
+    out = layer._glu_combine(gate, up)
+
+    assert calls == ([layer.limit] if fused else [])
+    silu_gated = clamped_silu_mul_eager(gate, up, layer.limit)
+    if fused:
+        assert torch.allclose(out, silu_gated)
+    else:
+        assert not torch.allclose(out, silu_gated)  # same clamps, gelu gate: the eager branch ran
+
+
+def _selection_layer(is_hash: bool, num_experts: int = 8, top_k: int = 2):
+    """Identity weight and score function, so a test's scores are what selection sees."""
+    gate = nn.Module()
+    gate.tid2eid = torch.randint(0, num_experts, (32, top_k))
+    gate.e_score_correction_bias = torch.zeros(num_experts)
+    gate.weight = torch.eye(num_experts)
+    return _bare_ep_layer(
+        gate=gate,
+        is_hash=is_hash,
+        top_k=top_k,
+        num_experts=num_experts,
+        fp32_router=False,
+        score_fn=lambda logits: logits,
+        routed_scaling_factor=1.0,
+        _forced_topk_indices=None,
+    )
+
+
+def _select(layer, scores, input_ids=None):
+    return layer._route_hidden_states(scores, input_ids=input_ids)[0]
+
+
+def test_hash_layer_raises_without_input_ids():
+    layer = _selection_layer(is_hash=True)
+    scores = torch.rand(6, layer.num_experts)
+    with pytest.raises(RuntimeError, match="input_ids"):
+        _select(layer, scores)
+
+
+def test_hash_layer_selects_tid2eid_rows():
+    layer = _selection_layer(is_hash=True)
+    input_ids = torch.tensor([[3, 7, 11]])
+    indices = _select(layer, torch.rand(3, layer.num_experts), input_ids)
+    assert torch.equal(indices, layer.gate.tid2eid[input_ids.reshape(-1)])
+
+
+def test_topk_layer_selects_biased_but_gates_unbiased():
+    layer = _selection_layer(is_hash=False, top_k=1)
+    scores = torch.zeros(2, layer.num_experts)
+    scores[:, 0] = 1.0
+    layer.gate.e_score_correction_bias[5] = 10.0
+    indices = _select(layer, scores)
+    assert (indices == 5).all(), "e_score_correction_bias must steer top-k selection"
+
+
+def test_finalize_covers_all_rotary_instances():
+    """Model-level, CSA/HCA compressor and indexer rotaries: a missed instance keeps garbage frequencies silently."""
+    model = _tiny_model()
+    rotaries = [m for m in model.modules() if type(m).__name__ == "DeepseekV4RotaryEmbedding"]
+    assert len(rotaries) >= 4, "expected model + CSA compressor + indexer + HCA compressor rotaries"
+
+    references = {}
+    for i, rot in enumerate(rotaries):
+        for lt in rot.layer_types:
+            references[(i, lt)] = getattr(rot, f"{lt}_inv_freq").clone()
+            getattr(rot, f"{lt}_inv_freq").fill_(-1.0)  # corrupt (as a bf16/meta load would)
+
+    finalize_loaded_model(model)
+
+    for (i, lt), ref in references.items():
+        fixed = getattr(rotaries[i], f"{lt}_inv_freq")
+        assert torch.allclose(fixed, ref, atol=1e-8), f"rotary {i} {lt}_inv_freq not recomputed"
+        assert fixed.dtype == torch.float32
+
+
+def test_moe_balancing_auto_resolves_bias_update_for_v4_ep():
+    # The real layer always adopts the hub gate; a gate-less skeleton reads as slot-less and resolves to none.
+    gate = nn.Module()
+    gate.register_buffer("e_score_correction_bias", torch.zeros(4, dtype=torch.float32))
+    host = nn.Module()
+    host.moe = _bare_ep_layer(gate=gate)
+    assert resolve_balancing_mode("auto", host, is_moe=True) == "bias_update"
+    # A plain module tree carries no bias and V4's forward takes no output_router_logits, so nothing there can balance.
+    assert resolve_balancing_mode("auto", nn.Module(), is_moe=True) == "none"
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

@@ -1,0 +1,322 @@
+#!/usr/bin/env python
+"""EmbeddingTrainer on MNRL and CoSENT losses, LoRA, and save round trips, on MiniLM for speed.
+
+Every leg runs collectives, so a failure must end the process: a rank that swallowed its exception would enter the next
+leg's collective while its peer is in the previous one and hang until the NCCL timeout.
+"""
+
+import os
+
+import torch
+import torch.distributed as dist
+from datasets import Dataset
+from peft import LoraConfig, TaskType, inject_adapter_in_model
+from peft.tuners.lora import LoraLayer
+from sentence_transformers import SentenceTransformer
+
+from halo.checkpoint.parallel.writing import chunked_saveable_tensors
+from halo.checkpoint.writing import save_dtype_caster
+from halo.configs.embedding import EmbeddingConfig
+from halo.distributed.parallelism_config import ParallelismConfig
+from halo.trainers.embedding.trainer import EmbeddingTrainer
+from tests.common.adapters import (
+    check_adapters_moved,
+    check_only_adapters_trainable,
+    snapshot_adapters,
+    unwrap,
+)
+from tests.common.harness import gpu_test_main
+from tests.common.memory import cleanup_memory
+from tests.common.models import PARAPHRASE_MINILM
+from tests.common.rank_log import log
+from tests.common.training_checks import step_losses
+
+MODEL_NAME = PARAPHRASE_MINILM
+NUM_TRAIN_STEPS = 10
+BATCH_SIZE = 4
+# Differs from ST's default (20.0), so a wired scale can be told from an unwired one.
+LOSS_SCALE = 30.0
+# Finite losses alone pass even when the optimizer never reaches the encoder.
+MIN_LOSS_DROP = 0.25
+
+LORA_TARGET_MODULES = ["query", "value"]  # MiniLM is BERT-arch.
+
+
+def create_pairs_dataset(num_samples: int = 64) -> Dataset:
+    """Rows differ only by the country index, so in-batch negatives are confusable and MNRL stays O(1), with room to
+    drop."""
+    anchors = [f"What is the capital of country {i}?" for i in range(num_samples)]
+    positives = [f"It is a large city located in country {i}." for i in range(num_samples)]
+    return Dataset.from_dict({"anchor": anchors, "positive": positives})
+
+
+def create_scored_pairs_dataset(num_samples: int = 64) -> Dataset:
+    """Both score levels share their wording, so cosines don't saturate and the CoSENT hinge stays O(1), with room to
+    drop."""
+    sentence1 = [f"Country {i} has a large capital city." for i in range(num_samples)]
+    sentence2 = [f"The capital city of country {i if i % 2 == 0 else i + 1} is large." for i in range(num_samples)]
+    scores = [1.0 if i % 2 == 0 else 0.0 for i in range(num_samples)]
+    return Dataset.from_dict({"sentence1": sentence1, "sentence2": sentence2, "score": scores})
+
+
+def make_config(output_dir: str, **overrides) -> EmbeddingConfig:
+    kwargs = {
+        "output_dir": output_dir,
+        "max_steps": NUM_TRAIN_STEPS,
+        "per_device_train_batch_size": BATCH_SIZE,
+        "learning_rate": 2e-5,
+        "bf16": True,
+        "gradient_checkpointing": False,
+        "use_liger_kernel": False,
+        "logging_steps": 1,
+        "save_strategy": "no",
+        "eval_strategy": "no",
+        "report_to": "none",
+        "logging_nan_inf_filter": False,
+        "loss_type": "mnrl",
+        "max_length": 128,
+        "dataloader_drop_last": True,
+        **overrides,
+    }
+    return EmbeddingConfig(**kwargs)
+
+
+def lora_model() -> SentenceTransformer:
+    """LoRA added through ``inject_adapter_in_model``, the script's call."""
+    model = SentenceTransformer(MODEL_NAME)
+    inject_adapter_in_model(
+        LoraConfig(r=8, lora_alpha=16, target_modules=LORA_TARGET_MODULES, task_type=TaskType.FEATURE_EXTRACTION),
+        model,
+    )
+    for name, param in model.named_parameters():
+        param.requires_grad = "lora_" in name
+    return model
+
+
+def _gathered(model) -> dict[str, torch.Tensor]:
+    """COLLECTIVE: every tensor a gathered save writes, full and on host, before the save's casts."""
+    return {key: tensor for chunk in chunked_saveable_tensors(model, retain=True) for key, tensor in chunk.items()}
+
+
+def check_capability_flags() -> bool:
+    log("Check: capability flags (CP unsupported)")
+
+    assert EmbeddingTrainer.SUPPORTS_CP is False, "SUPPORTS_CP should be False"
+    return True
+
+
+def check_loss_leg(ctx, loss_type: str, train_dataset: Dataset, eval_dataset: Dataset) -> bool:
+    """Halo owns ``build_embedding_loss``, so the configured ``loss_scale`` must reach the loss, and the loss must come
+    down."""
+    log(f"Check: training with {loss_type}")
+
+    trainer = EmbeddingTrainer(
+        model=SentenceTransformer(MODEL_NAME),
+        args=make_config(
+            os.path.join(ctx.output_dir, loss_type),
+            loss_type=loss_type,
+            loss_scale=LOSS_SCALE,
+            gradient_checkpointing=True,
+            use_liger_kernel=True,
+        ),
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
+        parallelism_config=ParallelismConfig(),
+    )
+
+    assert not trainer.parallelism_config.has_custom_parallelism, "this leg runs plain data parallelism"
+
+    # An unwired scale silently uses 20.0.
+    assert trainer.loss.scale == LOSS_SCALE, (
+        f"configured loss_scale {LOSS_SCALE} did not reach the loss object (got {trainer.loss.scale})"
+    )
+
+    ctx.barrier()
+    result = trainer.train()
+
+    losses = step_losses(trainer)
+    log(f"  Steps: {result.global_step}  Loss: {losses[0]:.6f} -> {losses[-1]:.6f}")
+    assert len(losses) == NUM_TRAIN_STEPS, f"expected {NUM_TRAIN_STEPS} logged steps, got {len(losses)}"
+    assert torch.isfinite(torch.tensor(losses)).all(), f"non-finite loss in {losses}"
+    assert losses[0] > 0, f"{loss_type} loss starts at {losses[0]}; nothing to learn, the drop below is vacuous"
+    assert losses[-1] < (1 - MIN_LOSS_DROP) * losses[0], (
+        f"{loss_type} loss did not drop by {MIN_LOSS_DROP:.0%}: {losses[0]} -> {losses[-1]}"
+    )
+    cleanup_memory()
+    return True
+
+
+def check_training_lora(ctx) -> bool:
+    """Inject + freeze leaves only adapters trainable, and they move under MNRL. Embedding LoRA has no 4-bit QLoRA."""
+    log("Check: training with LoRA adapters")
+
+    model = lora_model()
+    ok, detail = check_only_adapters_trainable(model)
+    log(f"  [trainable] {detail}")
+    if not ok:
+        return False
+    before = snapshot_adapters(model, expert_lora=False)
+
+    trainer = EmbeddingTrainer(
+        model=model,
+        args=make_config(os.path.join(ctx.output_dir, "lora"), learning_rate=1e-3),
+        train_dataset=create_pairs_dataset(64),
+        parallelism_config=ParallelismConfig(),
+    )
+    ctx.barrier()
+    result = trainer.train()
+    assert torch.isfinite(torch.tensor(result.training_loss)), f"non-finite loss {result.training_loss}"
+
+    after = snapshot_adapters(unwrap(trainer.model), expert_lora=False)
+    ok, detail = check_adapters_moved(before, after)
+    log(f"  [moved] {detail}")
+    cleanup_memory()
+    return ok
+
+
+def check_save_roundtrip_fsdp2(ctx, shared_dir: str) -> bool:
+    """Under torchrun DP the params are DTensors, so a naive delegation to SentenceTransformerTrainer.save_model writes
+    them un-gathered (half-width, unloadable). The reload must match at full shape."""
+    log("Check: FSDP2 save roundtrip")
+
+    output_dir = os.path.join(shared_dir, "fsdp2_save")
+    trainer = EmbeddingTrainer(
+        model=SentenceTransformer(MODEL_NAME),
+        args=make_config(output_dir, max_steps=3, learning_rate=1e-3),
+        train_dataset=create_pairs_dataset(64),
+        parallelism_config=ParallelismConfig(),
+    )
+    # Vacuous unless the mixin-managed FSDP2 path is hit.
+    assert trainer._fsdp_wrapped, "expected mixin-managed FSDP2 under torchrun DP"
+    ctx.barrier()
+    trainer.train()
+
+    # COLLECTIVE
+    ref_sd = _gathered(trainer._backbone_model())
+    cast_expected = save_dtype_caster(trainer._backbone_model())
+
+    trainer.save_model(output_dir)
+    ctx.barrier()
+
+    ok = True
+    if ctx.rank == 0:
+        reloaded = SentenceTransformer(output_dir)
+        rl_sd = dict(list(reloaded.children())[0].auto_model.state_dict())
+        compared = 0
+        for name, ref in ref_sd.items():
+            if name not in rl_sd or not ref.is_floating_point():
+                continue
+            if tuple(rl_sd[name].shape) != tuple(ref.shape):
+                log(f"  FAIL: {name} shape {tuple(rl_sd[name].shape)} != full {tuple(ref.shape)} (sharded save)")
+                ok = False
+                break
+            # The export carries the toolkit save dtype, so the reload must equal the caster's view exactly; a looser
+            # tolerance would pass a half-gathered or wrong-tensor write.
+            expected = cast_expected(name, ref).float().cpu()
+            if not torch.equal(rl_sd[name].float().cpu(), expected):
+                log(
+                    f"  FAIL: {name} values differ after reload (max|diff|={(rl_sd[name].float().cpu() - expected).abs().max():.3e})"
+                )
+                ok = False
+                break
+            compared += 1
+        if ok:
+            emb = reloaded.encode(["hello world", "embedding roundtrip"])
+            ok = compared > 0 and bool(torch.isfinite(torch.tensor(emb)).all())
+        log(f"  compared {compared} full-shape params; reloaded encode finite={ok}")
+
+    cleanup_memory()
+    return broadcast_verdict(ctx, ok)
+
+
+def check_lora_save_roundtrip(ctx, shared_dir: str) -> bool:
+    """LoRA is injected in place (no PeftModel), so a naive save writes ``base_layer``/``lora_*`` keys that reload as
+    random base weights. A target must reload as ``base + scaling*(B @ A)`` with no such keys left."""
+    log("Check: LoRA save roundtrip (merge-on-save)")
+
+    output_dir = os.path.join(shared_dir, "lora_save")
+    trainer = EmbeddingTrainer(
+        model=lora_model(),
+        args=make_config(output_dir, learning_rate=1e-2),
+        train_dataset=create_pairs_dataset(64),
+        parallelism_config=ParallelismConfig(),
+    )
+    ctx.barrier()
+    trainer.train()  # lora_B starts at 0; training makes the merge non-trivial.
+
+    # COLLECTIVE
+    backbone = trainer._backbone_model()
+    scaling = next(module.scaling["default"] for module in backbone.modules() if isinstance(module, LoraLayer))
+    full = _gathered(backbone)
+    target = next(
+        k[: -len(".base_layer.weight")]
+        for k in full
+        if k.endswith(".base_layer.weight") and f"{k[: -len('.base_layer.weight')]}.lora_A.default.weight" in full
+    )
+    base_w = full[f"{target}.base_layer.weight"].float().cpu()
+    a = full[f"{target}.lora_A.default.weight"].float().cpu()
+    b = full[f"{target}.lora_B.default.weight"].float().cpu()
+    expected = base_w + scaling * (b @ a)
+
+    trainer.save_model(output_dir)
+    ctx.barrier()
+
+    ok = True
+    if ctx.rank == 0:
+        reloaded = SentenceTransformer(output_dir)
+        rl_sd = dict(list(reloaded.children())[0].auto_model.state_dict())
+        leaked = [k for k in rl_sd if ".lora_" in k or ".base_layer." in k]
+        if leaked:
+            log(f"  FAIL: adapter keys leaked into checkpoint: {leaked[:3]}")
+            ok = False
+        plain_key = f"{target}.weight"
+        if ok and plain_key not in rl_sd:
+            log(f"  FAIL: merged key {plain_key} missing from reload")
+            ok = False
+        if ok:
+            got = rl_sd[plain_key].float().cpu()
+            if torch.allclose(got, base_w, atol=1e-4):
+                log("  FAIL: merged weight equals base — trained LoRA delta lost")
+                ok = False
+            elif not torch.allclose(got, expected, atol=2e-2, rtol=1e-2):
+                log(f"  FAIL: {plain_key} != base + {scaling:g}*(B@A) (merge incorrect)")
+                ok = False
+            else:
+                log(f"  reload matches base + {scaling:g}*(B@A); trained delta captured, no adapter keys")
+
+    cleanup_memory()
+    return broadcast_verdict(ctx, ok)
+
+
+def broadcast_verdict(ctx, ok: bool) -> bool:
+    """COLLECTIVE. Agree world-wide on a rank-0-only verdict."""
+    verdict = torch.tensor([1 if ok else 0], device=ctx.device, dtype=torch.int32)
+    dist.broadcast(verdict, src=0)
+    return verdict.item() == 1
+
+
+@gpu_test_main(exact_world_size=2, prefix="test_embedding")
+def run(ctx):
+    log(f"Model: {MODEL_NAME}  Steps: {NUM_TRAIN_STEPS}  Batch size: {BATCH_SIZE}")
+
+    # Rank 0's dir, so a rank-0 reload sees whichever rank the save strategy elects.
+    dirs = [ctx.output_dir]
+    dist.broadcast_object_list(dirs, src=0)
+    shared_dir = dirs[0]
+
+    return {
+        "checks": {
+            "capability_flags": check_capability_flags(),
+            "training_pairs_mnrl": check_loss_leg(ctx, "mnrl", create_pairs_dataset(64), create_pairs_dataset(16)),
+            "training_scored_pairs_cosent": check_loss_leg(
+                ctx, "cosent", create_scored_pairs_dataset(64), create_scored_pairs_dataset(16)
+            ),
+            "training_lora": check_training_lora(ctx),
+            "save_roundtrip_fsdp2": check_save_roundtrip_fsdp2(ctx, shared_dir),
+            "lora_save_roundtrip": check_lora_save_roundtrip(ctx, shared_dir),
+        }
+    }
+
+
+if __name__ == "__main__":
+    run()

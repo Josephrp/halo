@@ -1,0 +1,112 @@
+#!/usr/bin/env python
+"""Inkling multimodal at EP=2 against a replicated reference: EP finds ``InklingMoE`` under the wrapper, and vision
+gradients stay live beside the expert shards."""
+
+import torch
+from transformers.models.inkling.configuration_inkling import InklingConfig, InklingVisionConfig
+from transformers.models.inkling.modeling_inkling import InklingForConditionalGeneration
+
+from halo.distributed.expert_parallel.families.inkling import EPInklingMoELayer
+from halo.distributed.expert_parallel.parallelize import apply_ep_layers
+from halo.distributed.parallelism_config import ParallelismConfig
+from tests.common.distributed import world_spread
+from tests.common.harness import gpu_test_main
+from tests.common.memory import cleanup_memory
+from tests.common.models import TINY_INKLING_CONFIG
+from tests.common.rank_log import log
+from tests.common.tolerances import TOL
+
+SEED = 42
+BATCH, SEQ = 2, 48
+N_PATCHES = 8
+IMAGE_TOKEN_ID = 500  # Within the tiny text vocab (512); the real config uses a dedicated special.
+
+# The upstream scale planner rejects most tiny shapes; this builds a valid 4-layer pixel-shuffle stack.
+# text_hidden_size must equal the text config's.
+TINY_VISION = {"temporal_patch_size": 2, "patch_size": 4, "n_layers": 4, "hidden_size": 32, "text_hidden_size": 256}
+
+
+def _build_model(device):
+    torch.manual_seed(SEED)
+    config = InklingConfig(
+        text_config=dict(TINY_INKLING_CONFIG),
+        vision_config=InklingVisionConfig(**TINY_VISION).to_dict(),
+        image_token_id=IMAGE_TOKEN_ID,
+    )
+    config._attn_implementation = "eager"
+    model = InklingForConditionalGeneration(config)
+    return model.to(device=device, dtype=torch.bfloat16)
+
+
+def _image_batch(device):
+    """The first row carries N_PATCHES image placeholders; pixel layout [N,T,H,W,C]."""
+    torch.manual_seed(SEED)
+    input_ids = torch.randint(0, 400, (BATCH, SEQ), device=device)
+    input_ids[0, 2 : 2 + N_PATCHES] = IMAGE_TOKEN_ID
+    labels = input_ids.clone()
+    labels[input_ids == IMAGE_TOKEN_ID] = -100
+    pixel_values = torch.randn(
+        N_PATCHES,
+        TINY_VISION["temporal_patch_size"],
+        TINY_VISION["patch_size"],
+        TINY_VISION["patch_size"],
+        3,
+        device=device,
+        dtype=torch.bfloat16,
+    )
+    return input_ids, pixel_values, labels
+
+
+def run(ctx):
+    checks: dict[str, bool] = {}
+    metrics: dict[str, float] = {}
+    device = ctx.device
+    torch.cuda.set_device(device)
+
+    input_ids, pixel_values, labels = _image_batch(device)
+
+    ref = _build_model(device)
+    ref.train()
+    ref_out = ref(input_ids=input_ids, pixel_values=pixel_values, labels=labels)
+    ref_out.loss.backward()
+    ref_loss = ref_out.loss.item()
+    log(f"reference loss: {ref_loss:.6f}")
+    del ref, ref_out
+    cleanup_memory()
+
+    model = _build_model(device)
+    pc = ParallelismConfig(ep_size=ctx.world_size)
+    model = apply_ep_layers(model, pc.ep_config())
+
+    ep_layers = [m for m in model.modules() if isinstance(m, EPInklingMoELayer)]
+    checks["ep_layers_patched_under_wrapper"] = len(ep_layers) == TINY_INKLING_CONFIG["num_hidden_layers"]
+    checks["vision_tower_preserved"] = hasattr(model.model, "vision_tower")
+
+    model.train()
+    out = model(input_ids=input_ids, pixel_values=pixel_values, labels=labels)
+    out.loss.backward()
+    ep_loss = out.loss.item()
+    log(f"EP VLM loss: {ep_loss:.6f}  |Δref| = {abs(ep_loss - ref_loss):.2e}")
+    metrics["ref_loss"] = ref_loss
+    metrics["ep_loss"] = ep_loss
+    checks["ep_loss_finite"] = bool(torch.isfinite(out.loss))
+    checks["ep_loss_matches_ref"] = abs(ep_loss - ref_loss) < TOL.parallel_vs_baseline_loss_abs
+
+    spread = world_spread(ep_loss)
+    metrics["rank_loss_spread"] = spread
+    checks["losses_match_across_ranks"] = TOL.identical_batch_ranks_agree(spread)
+
+    vision_grad = sum(p.grad.abs().sum().item() for p in model.model.vision_tower.parameters() if p.grad is not None)
+    metrics["vision_grad_mass"] = vision_grad
+    checks["vision_grads_live"] = vision_grad > 0
+    checks["expert_grads_live"] = all(
+        ep.gate_up_proj.grad is not None and ep.gate_up_proj.grad.abs().sum().item() > 0 for ep in ep_layers
+    )
+
+    return {"checks": checks, "metrics": metrics}
+
+
+main = gpu_test_main(min_world_size=2, exact_world_size=2, prefix="ep_vlm_inkling")(run)
+
+if __name__ == "__main__":
+    main()

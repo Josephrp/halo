@@ -1,0 +1,149 @@
+#!/usr/bin/env python
+"""Resume restores native expert LoRA under EP=2: EP rebuilds zero-init adapters, so a miss silently continues
+untrained.
+
+Both phases share one model load, since a second EP model in one process deadlocks DeepEP on the first's live process
+groups.
+"""
+
+import os
+
+import torch
+from accelerate.utils import extract_model_from_parallel
+from safetensors.torch import load_file
+from transformers import AutoTokenizer
+from trl import SFTConfig
+
+from halo.distributed.expert_parallel.moe_layer.expert_lora import gather_expert_lora_adapters
+from halo.distributed.parallelism_config import ParallelismConfig
+from halo.model_loading.parallel.loader import load_distributed_model
+from halo.models.moe.expert_lora_spec import ExpertLoraSpec
+from halo.trainers.sft import DistributedSFTTrainer
+from tests.common.adapters import freeze_base_keep_expert_adapters
+from tests.common.datasets import create_sft_dataset
+from tests.common.distributed import ensure_model_downloaded
+from tests.common.ep_reference import ep_layers
+from tests.common.harness import gpu_test_main
+from tests.common.models import GPT_OSS_20B
+from tests.common.rank_log import log
+
+MODEL_NAME = GPT_OSS_20B
+EP_SIZE = 2
+SAVE_AT_STEP = 2
+MAX_SEQ_LENGTH = 1024
+LEARNING_RATE = 1e-3
+SEED = 42
+
+
+def _zero_live_adapters(model):
+    for module in ep_layers(model):
+        for attr in module._expert_lora_attrs:
+            getattr(module, f"{attr}_lora_A").data.zero_()
+            getattr(module, f"{attr}_lora_B").data.zero_()
+
+
+def run(ctx) -> dict:
+    log(f"\n{'=' * 70}\n  Expert-LoRA checkpoint + RESUME restore (EP=2, GptOss-20B)\n{'=' * 70}")
+
+    # EP writes the gathered adapter to one directory; on a per-rank dir, rank>0 has no adapter file and its restore
+    # goes untested.
+    shared_out = [ctx.output_dir]
+    torch.distributed.broadcast_object_list(shared_out, src=0)
+    output_dir = shared_out[0]
+    checkpoint = os.path.join(output_dir, f"checkpoint-{SAVE_AT_STEP}")
+
+    ensure_model_downloaded(MODEL_NAME, ctx.rank)
+    tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, trust_remote_code=True)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    parallelism_config = ParallelismConfig(ep_size=EP_SIZE)
+    parallelism_config.expert_lora = ExpertLoraSpec(r=8, alpha=16, projections=frozenset({"gate", "up", "down"}))
+    model, _ = load_distributed_model(
+        model_name_or_path=MODEL_NAME,
+        parallelism_config=parallelism_config,
+        dtype=torch.bfloat16,
+        trust_remote_code=True,
+        attn_implementation="flex_attention",
+        use_liger_kernel=True,
+    )
+    freeze_base_keep_expert_adapters(model)
+    train_dataset = create_sft_dataset(64, tokenizer, seed=SEED)
+    config = SFTConfig(
+        output_dir=output_dir,
+        max_steps=SAVE_AT_STEP,
+        per_device_train_batch_size=1,
+        gradient_accumulation_steps=1,
+        learning_rate=LEARNING_RATE,
+        lr_scheduler_type="linear",
+        warmup_steps=1,
+        bf16=True,
+        gradient_checkpointing=True,
+        use_liger_kernel=False,
+        logging_steps=1,
+        save_strategy="steps",
+        save_steps=SAVE_AT_STEP,
+        report_to="none",
+        logging_nan_inf_filter=False,
+        max_length=MAX_SEQ_LENGTH,
+        dataloader_drop_last=True,
+        remove_unused_columns=False,
+        dataloader_num_workers=0,
+    )
+    trainer = DistributedSFTTrainer(
+        model=model,
+        args=config,
+        train_dataset=train_dataset,
+        processing_class=tokenizer,
+        parallelism_config=parallelism_config,
+    )
+
+    log(f"\n[1/2] Training {SAVE_AT_STEP} steps + checkpointing...")
+    trainer.train()
+    unwrapped = extract_model_from_parallel(trainer.model, recursive=True)
+    adapters_saved = {k: v.clone() for k, v in gather_expert_lora_adapters(unwrapped).items()}
+    sched_saved = trainer.lr_scheduler.last_epoch
+    log(f"  checkpoint={os.path.isdir(checkpoint)}, adapters={len(adapters_saved)}, sched.last_epoch={sched_saved}")
+
+    log("\n[2/2] Corrupting live state, then restoring via the trainer's resume hooks...")
+    _zero_live_adapters(unwrapped)
+    trainer.lr_scheduler.last_epoch = 0
+    corrupted = gather_expert_lora_adapters(unwrapped)
+    corrupt_differs = any(not torch.equal(adapters_saved[k].cpu(), corrupted[k].cpu()) for k in adapters_saved)
+
+    trainer._load_from_checkpoint(checkpoint)  # load_resume_weights -> restore_adapters.
+    trainer._load_optimizer_and_scheduler(checkpoint)
+    restored = gather_expert_lora_adapters(unwrapped)
+
+    # The post-train gather would conflate the save's bf16 cast (~1e-2 at these magnitudes) with the restore.
+    saved_file = load_file(os.path.join(checkpoint, "adapter_model.safetensors"))
+    file_match = [k for k in restored if not torch.equal(restored[k].cpu(), saved_file[k].to(restored[k].dtype).cpu())]
+    restored_nonzero = sum(1 for v in restored.values() if v.abs().sum().item() > 0)
+    close_to_trained = all(
+        torch.allclose(adapters_saved[k].float().cpu(), restored[k].float().cpu(), atol=2e-2, rtol=2e-2)
+        for k in adapters_saved
+    )
+    log(
+        f"  restored vs checkpoint file: {len(restored) - len(file_match)}/{len(restored)} exact; "
+        f"restored_nonzero={restored_nonzero}; close_to_trained(bf16 tol)={close_to_trained}"
+    )
+
+    # Logged, not gated: bf16<->fp32 round-trips break bit-exactness. A no-op restore leaves zeros, a wrong slice fails
+    # allclose.
+    checks = {
+        "corrupt_zeroed_adapters": corrupt_differs,
+        "all_adapters_restored_nonzero": restored_nonzero == len(restored),
+        "adapters_close_to_trained": close_to_trained,
+        "scheduler_restored": trainer.lr_scheduler.last_epoch == sched_saved,
+    }
+    log(f"  sched.last_epoch after restore={trainer.lr_scheduler.last_epoch} (saved {sched_saved})")
+
+    # Every rank reads rank 0's checkpoint dir, and rank 0's teardown removes it.
+    ctx.barrier()
+    return {"checks": checks}
+
+
+main = gpu_test_main(exact_world_size=EP_SIZE, prefix="lora_ep_experts_resume")(run)
+
+if __name__ == "__main__":
+    main()
