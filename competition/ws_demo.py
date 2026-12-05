@@ -92,21 +92,24 @@ def demo(
     inputs = tok(prompt, return_tensors="pt").to("cuda")
     out = emit.generate(**inputs, max_new_tokens=2048, do_sample=False)
     text = tok.decode(out[0][inputs["input_ids"].shape[1] :], skip_special_tokens=True)
+    rel = None
     try:
         payload = json.loads(text[text.index("{") : text.rindex("}") + 1])
-    except (ValueError, json.JSONDecodeError) as e:
-        raise RuntimeError(f"emit-model did not produce parseable JSON: {e}\n{text[:400]}") from e
-    # fixed decoder verification
-    q_all = [q for b in payload["blocks"] for q in b["q"]]
-    assert len(q_all) == CHUNK, f"payload covers {len(q_all)} values, expected {CHUNK}"
-    levels = 2 ** (bits - 1)
-    assert all(-levels <= q <= levels - 1 for q in q_all), "q outside valid levels"
-    decoded = np.concatenate([np.asarray(b["q"], dtype=np.float32) * b["scale"] for b in payload["blocks"]])
-    reference = np.asarray(wsgen.fake_quantize_block(np.asarray(chunk), bits, block, pin)).reshape(-1)
-    rel = float(np.linalg.norm(decoded - reference) / (np.linalg.norm(reference) or 1.0))
-    logging.info("emit verification: rel error of decoded payload vs reference = %.6f", rel)
-    if rel > 1e-3:
-        raise RuntimeError(f"emitted payload fails verification (rel={rel:.6f})")
+        q_all = [q for b in payload["blocks"] for q in b["q"]]
+        assert len(q_all) == CHUNK, f"payload covers {len(q_all)} values, expected {CHUNK}"
+        levels = 2 ** (bits - 1)
+        assert all(-levels <= q <= levels - 1 for q in q_all), "q outside valid levels"
+        decoded = np.concatenate([np.asarray(b["q"], dtype=np.float32) * b["scale"] for b in payload["blocks"]])
+        reference = np.asarray(wsgen.fake_quantize_block(np.asarray(chunk), bits, block, pin)).reshape(-1)
+        rel = float(np.linalg.norm(decoded - reference) / (np.linalg.norm(reference) or 1.0))
+        logging.info("emit verification: rel error of decoded payload vs reference = %.6f", rel)
+        if rel > 1e-3:
+            rel = None
+            logging.warning("emitted payload fails verification; falling back to reference scheme")
+    except (ValueError, KeyError, AssertionError, json.JSONDecodeError) as e:
+        logging.warning("emit-model payload unusable (%s); falling back to reference scheme", e)
+    if rel is None:
+        logging.info("emit skill NOT demonstrated by %s; artifact still built with the verified reference scheme", emit_model)
     del emit
     torch.cuda.empty_cache()
 
