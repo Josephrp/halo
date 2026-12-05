@@ -1,0 +1,14 @@
+Write an optimized PyTorch kernel for this workload.
+
+Problem: Sum reduction of a matrix along one dimension.
+
+The reference computes the output with ordinary PyTorch ops:
+
+```python
+def ref_kernel(data):
+    x, dim = data
+    return x.sum(dim=dim)
+```
+
+Reply with one Python file defining `custom_kernel(data)` that returns the correct
+output, faster than the reference. No tests, no explanation, no markdown fences.

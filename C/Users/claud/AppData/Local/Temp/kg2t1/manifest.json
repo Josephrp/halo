@@ -1,0 +1,337 @@
+{
+  "train": [
+    {
+      "case": "matmul_tiled_train0",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float32",
+        "m": 64,
+        "n": 32,
+        "k": 128
+      }
+    },
+    {
+      "case": "attention_head_train1",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 16,
+        "seq": 1024,
+        "head_dim": 128
+      }
+    },
+    {
+      "case": "softmax_rows_train2",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 1,
+        "m": 1024,
+        "n": 1024,
+        "k": 2048
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train3",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 0,
+        "rows": 4096,
+        "cols": 512
+      }
+    },
+    {
+      "case": "matmul_tiled_train4",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float64",
+        "m": 2048,
+        "n": 256,
+        "k": 2048
+      }
+    },
+    {
+      "case": "attention_head_train5",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 128,
+        "seq": 256,
+        "head_dim": 32
+      }
+    },
+    {
+      "case": "softmax_rows_train6",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 0,
+        "m": 1024,
+        "n": 2048,
+        "k": 4096
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train7",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 0,
+        "rows": 1024,
+        "cols": 2048
+      }
+    },
+    {
+      "case": "matmul_tiled_train8",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float32",
+        "m": 512,
+        "n": 512,
+        "k": 64
+      }
+    },
+    {
+      "case": "attention_head_train9",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 32,
+        "seq": 2048,
+        "head_dim": 32
+      }
+    },
+    {
+      "case": "softmax_rows_train10",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 0,
+        "m": 4096,
+        "n": 4096,
+        "k": 4096
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train11",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 1,
+        "rows": 256,
+        "cols": 256
+      }
+    },
+    {
+      "case": "matmul_tiled_train12",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float32",
+        "m": 256,
+        "n": 1024,
+        "k": 128
+      }
+    },
+    {
+      "case": "attention_head_train13",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 16,
+        "seq": 64,
+        "head_dim": 32
+      }
+    },
+    {
+      "case": "softmax_rows_train14",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 1,
+        "m": 2048,
+        "n": 4096,
+        "k": 4096
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train15",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 0,
+        "rows": 2048,
+        "cols": 256
+      }
+    },
+    {
+      "case": "matmul_tiled_train16",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float64",
+        "m": 256,
+        "n": 32,
+        "k": 2048
+      }
+    },
+    {
+      "case": "attention_head_train17",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 64,
+        "seq": 2048,
+        "head_dim": 32
+      }
+    },
+    {
+      "case": "softmax_rows_train18",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 1,
+        "m": 1024,
+        "n": 1024,
+        "k": 1024
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train19",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 1,
+        "rows": 256,
+        "cols": 1024
+      }
+    },
+    {
+      "case": "matmul_tiled_train20",
+      "spec": "matmul_tiled",
+      "params": {
+        "DTYPE": "torch.float64",
+        "m": 256,
+        "n": 2048,
+        "k": 128
+      }
+    },
+    {
+      "case": "attention_head_train21",
+      "spec": "attention_head",
+      "params": {
+        "DTYPE": "torch.float32",
+        "dim": 32,
+        "seq": 1024,
+        "head_dim": 128
+      }
+    },
+    {
+      "case": "softmax_rows_train22",
+      "spec": "softmax_rows",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 1,
+        "m": 4096,
+        "n": 2048,
+        "k": 1024
+      }
+    },
+    {
+      "case": "sum_reduce_2d_train23",
+      "spec": "sum_reduce_2d",
+      "params": {
+        "DTYPE": "torch.float64",
+        "dim": 0,
+        "rows": 2048,
+        "cols": 512
+      }
+    }
+  ],
+  "holdout": [
+    {
+      "case": "gelu_activation_holdout0",
+      "spec": "gelu_activation",
+      "params": {
+        "DTYPE": "torch.float64",
+        "approximate": "tanh",
+        "size": 32768
+      }
+    },
+    {
+      "case": "layernorm_holdout1",
+      "spec": "layernorm",
+      "params": {
+        "DTYPE": "torch.float32",
+        "eps": 1e-05,
+        "size": 262144
+      }
+    },
+    {
+      "case": "gelu_activation_holdout2",
+      "spec": "gelu_activation",
+      "params": {
+        "DTYPE": "torch.float32",
+        "approximate": "none",
+        "size": 16777216
+      }
+    },
+    {
+      "case": "layernorm_holdout3",
+      "spec": "layernorm",
+      "params": {
+        "DTYPE": "torch.float32",
+        "eps": 1e-06,
+        "size": 131072
+      }
+    },
+    {
+      "case": "gelu_activation_holdout4",
+      "spec": "gelu_activation",
+      "params": {
+        "DTYPE": "torch.float64",
+        "approximate": "tanh",
+        "size": 32768
+      }
+    },
+    {
+      "case": "layernorm_holdout5",
+      "spec": "layernorm",
+      "params": {
+        "DTYPE": "torch.float64",
+        "eps": 0.001,
+        "size": 65536
+      }
+    },
+    {
+      "case": "gelu_activation_holdout6",
+      "spec": "gelu_activation",
+      "params": {
+        "DTYPE": "torch.float64",
+        "approximate": "none",
+        "size": 262144
+      }
+    },
+    {
+      "case": "layernorm_holdout7",
+      "spec": "layernorm",
+      "params": {
+        "DTYPE": "torch.float64",
+        "eps": 1e-05,
+        "size": 16384
+      }
+    }
+  ],
+  "families": {
+    "train": [
+      "matmul_tiled",
+      "attention_head",
+      "softmax_rows",
+      "sum_reduce_2d"
+    ],
+    "holdout": [
+      "gelu_activation",
+      "layernorm"
+    ]
+  },
+  "generator": "kernelgen2"
+}

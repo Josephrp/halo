@@ -243,7 +243,7 @@ def _perplexity(model, tok, texts: list[str], max_len: int = 512) -> float:
                 continue
             logits = model(input_ids).logits[0, :-1]
             target = input_ids[0, 1:]
-            total_nll += -torch.nn.functional.cross_entropy(
+            total_nll += torch.nn.functional.cross_entropy(
                 logits.float(), target, reduction="sum"
             ).item()
             total_tokens += target.numel()

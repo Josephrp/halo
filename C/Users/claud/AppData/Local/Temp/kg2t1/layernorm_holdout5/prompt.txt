@@ -1,0 +1,16 @@
+Write an optimized PyTorch kernel for this workload.
+
+Problem: Layer normalization over a vector with learned weight and bias.
+
+The reference computes the output with ordinary PyTorch ops:
+
+```python
+def ref_kernel(data):
+    x, w, b, eps = data
+    mu = x.mean()
+    var = x.var(unbiased=False)
+    return (x - mu) / torch.sqrt(var + eps) * w + b
+```
+
+Reply with one Python file defining `custom_kernel(data)` that returns the correct
+output, faster than the reference. No tests, no explanation, no markdown fences.

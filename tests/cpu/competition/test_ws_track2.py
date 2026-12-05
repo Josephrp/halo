@@ -79,3 +79,27 @@ def test_sft_builder_uses_verified_rows_only(tmp_path: Path):
     row = json.loads(out.read_text().splitlines()[0])
     assert "quantization config" in row["prompt"]
     assert '"bits": 3' in row["completion"]
+
+
+def test_perplexity_is_at_least_one():
+    # ppl = exp(mean CE) >= 1 always; a sign error produced 0.001 in the first cloud run
+    from competition.wsgen import _perplexity
+
+    class TinyLM:
+        device = "cpu"
+
+        def __call__(self, input_ids):
+            import torch
+
+            logits = torch.zeros(input_ids.shape[0], input_ids.shape[1], 16)
+            return type("Out", (), {"logits": logits})()
+
+    class Tok:
+        def __call__(self, text, return_tensors="pt", truncation=True, max_length=512):
+            import torch
+
+            ids = torch.arange(max(2, len(text) // 4)) % 16
+            return {"input_ids": ids.unsqueeze(0)}
+
+    ppl = _perplexity(TinyLM(), Tok(), ["some fixed eval text"])
+    assert ppl >= 1.0

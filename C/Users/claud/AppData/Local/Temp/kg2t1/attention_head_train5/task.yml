@@ -1,0 +1,39 @@
+benchmarks:
+- head_dim: 32
+  seed: 101311
+  seq: 256
+- head_dim: 16
+  seed: 102903
+  seq: 128
+- head_dim: 8
+  seed: 103266
+  seq: 64
+- head_dim: 8
+  seed: 104131
+  seq: 32
+config:
+  main: eval.py
+description: Single-head scaled dot-product attention.
+device: cuda
+files:
+- name: submission.py
+  source: '@SUBMISSION@'
+- name: task.py
+  source: task.py
+- name: reference.py
+  source: reference.py
+lang: py
+ranking_by: geom
+tests:
+- head_dim: 32
+  seed: 1311
+  seq: 256
+- head_dim: 16
+  seed: 2903
+  seq: 128
+- head_dim: 8
+  seed: 3266
+  seq: 64
+- head_dim: 8
+  seed: 4131
+  seq: 32
