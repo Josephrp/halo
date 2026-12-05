@@ -32,7 +32,7 @@ STEPS = 30
 
 app = modal.App("halo-kernel-grpo")
 image = (
-    modal.Image.from_registry("cr.hf.co/tonic/halo-grpo:v7")  # HF container registry: halo sglang base + trl pinned into /usr/bin/python3
+    modal.Image.from_registry("cr.hf.co/tonic/halo-grpo:v8")  # HF container registry: halo sglang base + trl pinned into /usr/bin/python3
     .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
     .pip_install("trl==1.14.2")
     .add_local_dir("competition", "/workspace/competition")
