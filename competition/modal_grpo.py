@@ -52,7 +52,7 @@ def _wait_health(url: str, tries: int = 120) -> None:
     raise RuntimeError(f"rollout server not healthy at {url}")
 
 
-@app.function(gpu="A100-40GB", image=image, secrets=[modal.Secret.from_name("halo-hf")], timeout=10800)
+@app.function(gpu="A100-40GB:2", image=image, secrets=[modal.Secret.from_name("halo-hf")], timeout=10800)
 def train_grpo(upload_repo: str = OUT_REPO):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     # 1. SFT warm-start adapter
@@ -69,11 +69,12 @@ def train_grpo(upload_repo: str = OUT_REPO):
     )
 
     # 3. rollout server (SGLang, base model; trainer weights sync every step)
+    server_env = dict(os.environ, CUDA_VISIBLE_DEVICES="0")
     server = subprocess.Popen(
         ["python", "-m", "sglang.launch_server", "--model-path", "Qwen/Qwen3-4B-Instruct-2507",
          "--host", "0.0.0.0", "--port", "30000", "--mem-fraction-static", "0.45",
          "--tool-call-parser", "qwen25", "--moe-runner-backend", "triton"],
-        cwd="/workspace",
+        cwd="/workspace", env=server_env,
     )
     try:
         _wait_health("http://localhost:30000/health")
@@ -93,7 +94,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe_path.write_text(yaml.safe_dump(recipe))
 
         env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED),
-                   MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0",
+                   CUDA_VISIBLE_DEVICES="1", MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0",
                    TRACKIO_SPACE_ID="Tonic/halo-kernel-grpo-trackio")
         env.pop("PYTHONHOME", None)
         env.pop("VIRTUAL_ENV", None)
