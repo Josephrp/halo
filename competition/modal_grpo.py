@@ -89,8 +89,9 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe_path = Path("/tmp/grpo-modal.yaml")
         recipe_path.write_text(yaml.safe_dump(recipe))
 
-        env = dict(os.environ, PYTHONPATH="/workspace:/usr/local/lib/python3.12/dist-packages", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED))
-        subprocess.run(["/usr/bin/python", "-m", "torch.distributed.run", "--nproc_per_node=1", "-m", "competition.train_kernel_vcv", str(recipe_path)],
+        env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED),
+                   MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0")
+        subprocess.run(["/usr/bin/python", "-m", "competition.train_kernel_vcv", str(recipe_path)],
                        cwd="/workspace", check=True, env=env)
 
         # 5. holdout eval against the live server
