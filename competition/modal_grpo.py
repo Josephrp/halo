@@ -91,8 +91,14 @@ def train_grpo(upload_repo: str = OUT_REPO):
 
         env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED),
                    MASTER_ADDR="127.0.0.1", MASTER_PORT="29511", RANK="0", WORLD_SIZE="1", LOCAL_RANK="0")
-        subprocess.run(["/usr/bin/python", "-m", "competition.train_kernel_vcv", str(recipe_path)],
-                       cwd="/workspace", check=True, env=env)
+        try:
+            subprocess.run(["/usr/bin/python", "-m", "competition.train_kernel_vcv", str(recipe_path)],
+                           cwd="/workspace", check=True, env=env)
+        except subprocess.CalledProcessError:
+            diag = subprocess.run(["/usr/bin/python", "-c", "import sys; print(sys.executable); print(sys.path)"],
+                                  capture_output=True, text=True, cwd="/workspace", env=env)
+            logging.error("trainer failed; diag exe=%s path=%s err=%s", diag.stdout.strip(), "", diag.stderr.strip()[-300:])
+            raise
 
         # 5. holdout eval against the live server
         eval_env = dict(os.environ, EVAL_URL="http://localhost:30000/v1", HALO_KERNEL_SEED=str(SEED))
