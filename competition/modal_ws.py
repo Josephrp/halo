@@ -23,7 +23,7 @@ import modal
 from huggingface_hub import HfApi, upload_folder
 
 OUT_REPO = "Tonic/halo-ws-data-ws3"
-N_SAMPLES = 256
+N_SAMPLES = 64
 
 app = modal.App("halo-ws-synthesize")
 image = (
@@ -33,7 +33,7 @@ image = (
 )
 
 
-@app.function(gpu="L4", image=image, secrets=[modal.Secret.from_name("halo-hf")], timeout=14400)
+@app.function(gpu="L4", image=image, secrets=[modal.Secret.from_name("halo-hf")], timeout=21600)
 def synthesize(upload_repo: str = OUT_REPO):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
@@ -53,7 +53,7 @@ def synthesize(upload_repo: str = OUT_REPO):
     # 2. verify the config grid against the real slice
     subprocess.run(
         ["python", "-m", "competition.wsgen", "--verify", "--out", "/tmp/ws-data",
-         "--n-samples", str(N_SAMPLES)],
+         "--n-samples", str(N_SAMPLES), "--min-bits", "4"],
         cwd="/workspace", check=True,
     )
 

@@ -169,6 +169,7 @@ def main() -> None:
     ap.add_argument("--model", default="Qwen/Qwen3-4B-Instruct-2507")
     ap.add_argument("--n-samples", type=int, default=64, help="eval slice size for verification")
     ap.add_argument("--guard", type=float, default=DEFAULT_PPL_DELTA_GUARD)
+    ap.add_argument("--min-bits", type=int, default=0, help="verify only configs with bits >= this")
     args = ap.parse_args()
 
     layers = (
@@ -188,7 +189,7 @@ def main() -> None:
         logging.info("dry-run: %d grid rows -> %s", len(rows), out / "grid.jsonl")
         return
     if args.verify:
-        rows = verify_global(args.model, n_samples=args.n_samples)
+        rows = verify_global(args.model, n_samples=args.n_samples, min_bits=args.min_bits)
         vpath, cpath = emit_datasets(rows, Path(args.out), guard=args.guard)
         n_verified = sum(1 for _ in vpath.open())
         logging.info("verify: %d/%d configs passed guard -> %s ; all -> %s",
@@ -197,7 +198,7 @@ def main() -> None:
     raise SystemExit("nothing to do: pass --dry-run or --verify")
 
 
-def verify_global(model_name: str, n_samples: int = 64, param_billions: float = 4.0) -> list[dict]:
+def verify_global(model_name: str, n_samples: int = 64, param_billions: float = 4.0, min_bits: int = 0) -> list[dict]:
     """GPU verification: for each grid config, fake-quantize ALL float weights of a copy
     of the model and measure perplexity delta on a fixed seeded slice vs the base model.
 
@@ -211,6 +212,8 @@ def verify_global(model_name: str, n_samples: int = 64, param_billions: float = 
 
     rows = []
     for cfg in config_grid():
+        if cfg.bits < min_bits:
+            continue
         model = AutoModelForCausalLM.from_pretrained(model_name, torch_dtype=torch.bfloat16, device_map="auto")
         with torch.no_grad():
             n_q = 0
