@@ -142,7 +142,7 @@ def demo(
     for f in Path(snap).glob("*.json"):
         if f.name != "model.safetensors.index.json":
             (small_dir / f.name).write_text(f.read_text())
-    for f in Path(snap).glob("*.txt") + Path(snap).glob("*.jinja"):
+    for f in list(Path(snap).glob("*.txt")) + list(Path(snap).glob("*.jinja")):
         (small_dir / f.name).write_text(f.read_text())
     small_bytes = (small_dir / "model.safetensors").stat().st_size + len(json.dumps(meta))
     logging.info("size: original weights %.1f MB -> smaller %.1f MB (%.1f%%)",
@@ -165,7 +165,7 @@ def demo(
     for f in small_dir.glob("*.json"):
         if f.name not in ("quant_meta.json", "model.safetensors.index.json"):
             (deq_dir / f.name).write_text(f.read_text())
-    for f in small_dir.glob("*.txt") + small_dir.glob("*.jinja"):
+    for f in list(small_dir.glob("*.txt")) + list(small_dir.glob("*.jinja")):
         (deq_dir / f.name).write_text(f.read_text())
 
     ds = datasets.load_dataset("Salesforce/wikitext", "wikitext-2-raw-v1", split="test")
