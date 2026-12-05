@@ -87,7 +87,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
         recipe_path = Path("/tmp/grpo-modal.yaml")
         recipe_path.write_text(yaml.safe_dump(recipe))
 
-        env = dict(os.environ, VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED))
+        env = dict(os.environ, PYTHONPATH="/workspace", VCV_ALPHA="0", HALO_KERNEL_SEED=str(SEED))
         subprocess.run(["/usr/bin/python", "-m", "torch.distributed.run", "--nproc_per_node=1", "-m", "competition.train_kernel_vcv", str(recipe_path)],
                        cwd="/workspace", check=True, env=env)
 
