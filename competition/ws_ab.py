@@ -99,7 +99,7 @@ def mxfp4_dequant(blocks, scales):
     hi = _e2m1_lut()[(b >> 4)]
     lo = _e2m1_lut()[(b & 0xF)]
     vals = np.stack((hi, lo), axis=-1)  # (..., S, 16, 2) -> (..., S, 32)
-    return vals * _e4m3_lut()[s][..., None]
+    return vals * _e4m3_lut()[s][..., None, None]
 
 
 def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
