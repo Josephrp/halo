@@ -29,7 +29,7 @@ CONFIGS = [(4, 64, True), (4, 64, False), (8, 64, True), (4, 128, True)]
 app = modal.App("halo-ws-f-data")
 image = (
     modal.Image.from_registry("public.ecr.aws/whitecircle/halo:blackwell-1.3.0")
-    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"})
+    .env({"PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True", "HF_TOKEN": __import__("os").environ.get("HF_TOKEN", "")})
     .add_local_dir("competition", "/workspace/competition")
     .add_local_dir("halo", "/workspace/halo")
 )
