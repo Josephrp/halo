@@ -37,6 +37,18 @@ holdout (saturation), proxy==full on small cases (VCV had nothing to correct).
   (gpt-oss MXFP4 weight format: uint8 e2m1 blocks of 16 + uint8 e4m3 scales, groups of 32 along k),
   `sliding_window_attention` (causal window 128). `_sample_params` gained an `e: int` branch.
   Verified host-side: 12/12 families generate, all reference.py parse, param sampling correct.
+- 2026-12-08 (little-bit inspiration): six quantized-GEMM families added, mirroring the track-2
+  ws format (int codes + fp32 per-block-row scales, block-quant along k):
+  `int4_block_dequant_matmul` (bits ∈ {2,3,4,8}, block ∈ {32,64,128}, pin ∈ {0,1} — our exact
+  wsgen format), `ternary_dequant_matmul` (LittleBit 1.58-bit {-1,0,1} × scale),
+  `packed_int4_matmul` (4-bit codes packed 2-per-uint8, high nibble = even k — the real packed
+  byte saving), `activation_quant_matmul` (per-row INT8 fake-quant GEMM),
+  `quant_mlp_two_layer` (silu(x@W1q)@W2q, both weights block-quantized),
+  `quant_kv_attention` (int4-block-quantized K/V cache, one scalar scale per block of rows).
+  Generic `choices:` param sampling added to `_sample_params`; `block` is clamped to the runtime
+  dims in each gen_body so k2/n2/sb never collapse to 0; `matmul_tiled`/`attention_head` now also
+  sample bfloat16/float16. Verified host-side: 18/18 families generate, all reference.py parse,
+  dequant math validated against an independent loop reference in numpy.
 - Test: `tests/cpu/environments/test_kernelgen2_hard.py` — holdout families excluded
   from train split, shapes scale, base-eval gate function rejects saturated holdouts.
 
