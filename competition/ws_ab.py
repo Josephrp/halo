@@ -124,7 +124,7 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                 dtype = str(sl.get_dtype())
                 if len(shape) == 2 and min(shape) >= chunk:
                     mats.append({"name": name, "shape": shape, "file": str(f), "kind": "dense"})
-                elif (include_mxfp4 and len(shape) == 4 and dtype == "UINT8" and name.endswith("_blocks")
+                elif (include_mxfp4 and len(shape) == 4 and dtype in ("U8", "UINT8") and name.endswith("_blocks")
                       and name.replace("_blocks", "_scales") in names):
                     lead = 1
                     for d in shape[:-2]:
@@ -141,16 +141,13 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
         meta = mats[mi]
         key = (meta["file"], meta["name"])
         if key not in cache:
-            with safe_open(meta["file"], framework="np") as sf:
+            with safe_open(meta["file"], framework="pt") as sf:
                 t = sf.get_tensor(meta["name"])
                 if meta["kind"] == "mxfp4":
                     sc = sf.get_tensor(meta["name"].replace("_blocks", "_scales"))
                     t = mxfp4_dequant(t, sc)
-                    lead = 1
-                    for d in t.shape[:-1]:
-                        lead *= d
-                    t = t.reshape(lead, -1)
-            cache[key] = t
+                    t = t.reshape(-1, t.shape[-2] * t.shape[-1]) if t.dim() > 2 else t
+                cache[key] = t.float().cpu()
         flat = cache[key].reshape(-1)
         vals = [float(v) for v in flat[off : off + chunk]]
         blocks.append({"block_id": f"{meta['name']}#{off}", "layer": meta["name"], "offset": off,
