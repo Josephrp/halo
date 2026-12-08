@@ -78,7 +78,7 @@ def _e4m3_lut():
             if exp == 0:
                 lut[u] = sign * (man / 8.0) * (2.0 ** -6)
             elif exp == 15 and man == 7:
-                lut[u] = np.nan
+                lut[u] = 0.0  # e4m3 NaN encodings: sanitize to 0 so downstream int casts never see NaN
             else:
                 lut[u] = sign * (1.0 + man / 8.0) * (2.0 ** (exp - 7))
         _E4M3_LUT = lut

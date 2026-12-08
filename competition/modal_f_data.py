@@ -50,6 +50,9 @@ def gen(tag: str = "ws4", holdout_per_model: int = 100) -> dict:
         blocks = freeze_blocks(model_name, BLOCKS_PER_MODEL, TRAIN_SEED)
         hold = freeze_blocks(model_name, holdout_per_model, HOLDOUT_SEED)
         for b in blocks + hold:
+            import numpy as _np
+            if not _np.all(_np.isfinite(b["chunk"])):
+                continue  # skip non-finite blocks (e.g. sanitized e4m3 NaN scales)
             target = hold_rows if b in hold else train_rows
             for bits, block, pin in CONFIGS:
                 qs, scales = wsgen.quantize_block_codes(np.asarray(b["chunk"], dtype=np.float32), bits, block, pin)
