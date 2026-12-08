@@ -87,27 +87,41 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
     sandbox = build_sandbox("local", memory_limit_mb=32768)
     logging.info("sandbox ready")
 
+    def dump(rs):
+        return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rs)
+
     teacher_rows: list[dict] = []
     for i, row in enumerate(rows):
         case_dir = data / row["case"]
         family = row["case"].rsplit("_", 1)[0]
         for _ in range(samples):
-            res = chat(provider, model, [{"role": "user", "content": row["prompt"]}],
-                       max_tokens=1024, temperature=0.8)
-            source = extract_kernel_source(res.text)
-            if "def custom_kernel" not in source:
-                continue
-            verdict, full_s, proxy_verdict, proxy_s = _grade(sandbox, case_dir, source, 1)
-            tr = {
-                "seed": seed, "case": row["case"], "family": family,
-                "prompt": row["prompt"], "completion": res.text, "source": source,
-                "full_verdict": verdict, "full_seconds": full_s,
-                "geom_speedup": (verdict or {}).get("geom_speedup"),
-                "proxy_verdict": proxy_verdict, "proxy_seconds": proxy_s,
-                "provider": provider, "request_id": res.request_id,
-            }
-            teacher_rows.append(tr)
+            try:
+                res = chat(provider, model, [{"role": "user", "content": row["prompt"]}],
+                           max_tokens=1024, temperature=0.8)
+                source = extract_kernel_source(res.text)
+                if "def custom_kernel" not in source:
+                    continue
+                verdict, full_s, proxy_verdict, proxy_s = _grade(sandbox, case_dir, source, 1)
+                tr = {
+                    "seed": seed, "case": row["case"], "family": family,
+                    "prompt": row["prompt"], "completion": res.text, "source": source,
+                    "full_verdict": verdict, "full_seconds": full_s,
+                    "geom_speedup": (verdict or {}).get("geom_speedup"),
+                    "proxy_verdict": proxy_verdict, "proxy_seconds": proxy_s,
+                    "provider": provider, "request_id": res.request_id,
+                }
+                teacher_rows.append(tr)
+            except Exception as e:
+                logging.warning("sample failed on case %s: %s", row["case"], e)
         logging.info("case %d/%d done, %d rows", i + 1, len(rows), len(teacher_rows))
+        if (i + 1) % 64 == 0:  # checkpoint partial progress so a retry does not lose work
+            try:
+                from huggingface_hub import upload_file as _up
+                _up(path_or_fileobj=dump(teacher_rows).encode(), path_in_repo="teacher_partial.jsonl",
+                    repo_id=OUT_DATASET, repo_type="dataset", commit_message=f"partial {len(teacher_rows)} rows @ case {i+1}")
+                logging.info("uploaded partial teacher rows: %d", len(teacher_rows))
+            except Exception as e:
+                logging.warning("partial upload failed: %s", e)
 
     def dump(rs):
         return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rs)
