@@ -81,7 +81,9 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
     if limit:
         rows = rows[:limit]
     model = model or "Qwen/Qwen3-4B-Instruct-2507"
+    logging.info("loaded %d rows, provider=%s model=%s", len(rows), provider, model)
     sandbox = build_sandbox("local", memory_limit_mb=32768)
+    logging.info("sandbox ready")
 
     teacher_rows: list[dict] = []
     for i, row in enumerate(rows):
@@ -103,8 +105,7 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
                 "provider": provider, "request_id": res.request_id,
             }
             teacher_rows.append(tr)
-        if (i + 1) % 8 == 0:
-            logging.info("case %d/%d done, %d rows", i + 1, len(rows), len(teacher_rows))
+        logging.info("case %d/%d done, %d rows", i + 1, len(rows), len(teacher_rows))
 
     def dump(rs):
         return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rs)
