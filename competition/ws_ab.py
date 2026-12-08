@@ -111,7 +111,8 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
     from huggingface_hub import snapshot_download
     from safetensors import safe_open
 
-    snap = snapshot_download(model_name)
+    import os
+    snap = snapshot_download(model_name, token=os.environ.get("HF_TOKEN") or None)
     # Pass 1: header-only scan -> eligible matrices (name, shape, file, kind).
     mats: list[dict[str, Any]] = []
     for f in sorted(Path(snap).glob("*.safetensors")):

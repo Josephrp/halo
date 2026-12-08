@@ -23,7 +23,7 @@ OUT_DATASET = "Tonic/halo-ws-data-ws4"
 TRAIN_SEED = 4242  # disjoint from holdout seed 9917
 HOLDOUT_SEED = 9917
 BLOCKS_PER_MODEL = 1500
-MODELS = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-1.8B", "Qwen/Qwen3-0.6B",
+MODELS = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-1.7B", "Qwen/Qwen3-0.6B",
           "openai/gpt-oss-20b"]  # gpt-oss adds dense 2-D matrices + MXFP4-dequantized MoE experts
 CONFIGS = [(4, 64, True), (4, 64, False), (8, 64, True), (4, 128, True),
            (4, 32, True), (8, 32, True)]  # block=32 rows match the MXFP4 group size
