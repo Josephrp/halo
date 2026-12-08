@@ -82,3 +82,11 @@ model made by our model" needs exact (or corrector-closed) codes, not just valid
 - Phase 0: ~1 L4-hour (~$1). Phase 1: CPU generation + one L4 for freezing (~2–3 h, ~$3).
   Phase 3 SFT: ~2–4 L4-hours (~$4); GRPO: 2 × (server+trainer) rtx-pro-6000 ~1 h (~$40-60 on HF Jobs).
   Total well under the remaining budget; run phases sequentially, gate Phase 3 on Phase 0/1.
+
+### Phase 3 (launched 2026-12-08) — SFT v2 on ws4
+- competition/modal_f_sft_v2.py: trains Qwen3-4B LoRA rank 64 (all attn+MLP proj), max_length 4096,
+  2 epochs, on Tonic/halo-ws-data-ws4 train.jsonl (36k verified rows) -> Tonic/halo-ws-f-sft-v2,
+  checkpoints uploaded every 100 steps, trackio to Tonic/halo-trackio.
+- Size/speed accounting: the F A/B harness (ws_ab.py) already reports total_bytes (int8 codes +
+  fp32 scales + metadata) and ppl per emitter; W-side speedup is geom_speedup per trajectory
+  (calibration.json + ab-eval). Both feed the manifest result tables.

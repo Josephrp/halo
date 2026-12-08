@@ -132,3 +132,11 @@ HF total ≤ $63 + ~$28 = ~$91 ≤ $100 cap. Provider totals ≤ $10 each ≤ $1
 - reward monotonicity (dense reward).
 - teacher_gen jsonl schema + verified-only SFT filter.
 - launcher run-tag end-to-end (already tested) + budget pre-flight.
+
+- 2026-12-08 (traj-v2, launched): 18-family problem set generated host-side
+  (competition/data/kernels18, seed 4242, shape-scale 4, 512 train / 24 holdout,
+  holdout = int4_block_dequant_matmul + sliding_window_attention). Teacher trajectories via
+  competition/modal_teacher.py (Nebius Qwen3-30B-A3B, K=8/case, full+proxy sandbox grading)
+  -> Tonic/halo-kernel-traj-v2 with teacher.jsonl (carries geom_speedup per row), sft.jsonl
+  (verified-only), calibration.json (per-family agreement/timing AND mean/max geom_speedup —
+  speedup is a first-class field, not just pass/fail).
