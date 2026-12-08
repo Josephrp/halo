@@ -47,10 +47,33 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
     import yaml
     from huggingface_hub import HfApi, upload_file
 
+    import inspect
+
+    import yaml as _yaml
     from competition.api_providers import chat
-    from competition.teacher_gen import calibration_stats, verified_sft_rows, _grade
+    from competition.teacher_gen import calibration_stats, verified_sft_rows
     from halo.environments.sandbox.factory import build_sandbox
-    from halo.environments.tasks.coding.kernels import extract_kernel_source
+    from halo.environments.tasks.coding.kernels import extract_kernel_source, run_kernel_verifier
+
+    def _grade(sandbox, case_dir, source, proxy_tests):
+        # compat: ft-hf-kernel-rl uses submission=/task_yml=/reference_src= kwargs;
+        # ft-hf-weightspace uses files=/yml_name= positional protocol
+        task_yml = _yaml.safe_load((case_dir / "task.yml").read_text(encoding="utf-8"))
+        proxy_yml = dict(task_yml, tests=task_yml["tests"][:proxy_tests], benchmarks=task_yml["benchmarks"][:1])
+        task_py = (case_dir / "task.py").read_text(encoding="utf-8")
+        reference_src = (case_dir / "reference.py").read_text(encoding="utf-8")
+        if "submission" in inspect.signature(run_kernel_verifier).parameters:
+            v, fs = run_kernel_verifier(sandbox, submission=source, task_py=task_py,
+                                        task_yml=_yaml.safe_dump(task_yml), reference_src=reference_src, timeout=120.0)
+            pv, ps = run_kernel_verifier(sandbox, submission=source, task_py=task_py,
+                                        task_yml=_yaml.safe_dump(proxy_yml), reference_src=reference_src, timeout=120.0)
+        else:
+            files = {"submission.py": source, "task.py": task_py, "task.yml": _yaml.safe_dump(task_yml),
+                     "reference.py": reference_src}
+            v, fs = run_kernel_verifier(sandbox, files, "task.yml", 120.0)
+            pfiles = dict(files, task_yml=_yaml.safe_dump(proxy_yml))
+            pv, ps = run_kernel_verifier(sandbox, pfiles, "task.yml", 120.0)
+        return v, fs, pv, ps
 
     logging.basicConfig(level=logging.INFO)
     data = Path("/workspace") / CASES
