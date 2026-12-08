@@ -48,7 +48,7 @@ def _chunks() -> list[dict]:
     return blocks
 
 
-@app.function(gpu="L4", image=image, timeout=7200)
+@app.function(gpu="L4", image=image, timeout=21600)
 def ablate(tag: str = "r1") -> dict:
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
