@@ -95,7 +95,11 @@ def mxfp4_dequant(blocks, scales):
     s = scales.cpu().numpy() if hasattr(scales, "cpu") else np.asarray(scales)
     b = np.asarray(b, dtype=np.uint8)
     s = np.asarray(s, dtype=np.uint8)
-    return _e2m1_lut()[b] * _e4m3_lut()[s][..., None]
+    # MXFP4 packs two e2m1 nibbles per byte (high nibble = even element)
+    hi = _e2m1_lut()[(b >> 4)]
+    lo = _e2m1_lut()[(b & 0xF)]
+    vals = np.stack((hi, lo), axis=-1)  # (..., S, 16, 2) -> (..., S, 32)
+    return vals * _e4m3_lut()[s][..., None]
 
 
 def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
@@ -129,7 +133,7 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                     lead = 1
                     for d in shape[:-2]:
                         lead *= d
-                    mats.append({"name": name, "shape": (lead, shape[-2] * shape[-1]),
+                    mats.append({"name": name, "shape": (lead, shape[-2] * shape[-1] * 2),
                                  "file": str(f), "kind": "mxfp4"})
 
     idx = select_block_indices(len(mats), [m["shape"][0] * m["shape"][1] for m in mats], n_blocks, seed, chunk)
@@ -146,7 +150,7 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                 if meta["kind"] == "mxfp4":
                     sc = sf.get_tensor(meta["name"].replace("_blocks", "_scales"))
                     t = mxfp4_dequant(t, sc)
-                    t = t.reshape(-1, t.shape[-2] * t.shape[-1]) if t.dim() > 2 else t
+                    t = t.reshape(-1, t.shape[-2] * t.shape[-1] * 2) if t.dim() > 2 else t
                 cache[key] = t.float().cpu()
         flat = cache[key].reshape(-1)
         vals = [float(v) for v in flat[off : off + chunk]]
