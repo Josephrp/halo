@@ -75,7 +75,8 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
             pv, ps = run_kernel_verifier(sandbox, pfiles, "task.yml", 120.0)
         return v, fs, pv, ps
 
-    logging.basicConfig(level=logging.INFO)
+    logging.basicConfig(level=logging.INFO, force=True)
+    logging.getLogger().setLevel(logging.INFO)
     from huggingface_hub import snapshot_download
     data = Path(snapshot_download(PROBS_REPO, repo_type="dataset"))
     rows = [json.loads(l) for l in (data / "train.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
