@@ -151,7 +151,12 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                     sc = sf.get_tensor(meta["name"].replace("_blocks", "_scales"))
                     t = mxfp4_dequant(t, sc)
                     t = t.reshape(-1, t.shape[-2] * t.shape[-1] * 2) if t.ndim > 2 else t
-                cache[key] = t.float().cpu()
+                if hasattr(t, "float"):
+                    t = t.float().cpu()
+                else:
+                    import numpy as np
+                    t = np.asarray(t, dtype=np.float32)
+                cache[key] = t
         flat = cache[key].reshape(-1)
         vals = [float(v) for v in flat[off : off + chunk]]
         blocks.append({"block_id": f"{meta['name']}#{off}", "layer": meta["name"], "offset": off,
