@@ -30,6 +30,13 @@ holdout (saturation), proxy==full on small cases (VCV had nothing to correct).
 - Larger shapes (`--shape-scale 4`) so full-verifier runtime dominates and the proxy
   (first `proxy_tests` tests + 1 benchmark) can diverge from full.
 - Output unchanged: task.yml schema + `<split>.jsonl` rows `{prompt, case}` + manifest.
+- 2026-12-08: added six gpt-oss-architecture families to `kernelgen2.SPECS` (whole families are
+  still reserved for holdout by the existing split logic):
+  `rmsnorm` (gpt-oss norm), `swiglu_activation` (MoE gate), `rope_apply` (theta=150000),
+  `moe_grouped_matmul` (batched expert GEMM, e ∈ {4,8,16,32}), `mxfp4_dequant_matmul`
+  (gpt-oss MXFP4 weight format: uint8 e2m1 blocks of 16 + uint8 e4m3 scales, groups of 32 along k),
+  `sliding_window_attention` (causal window 128). `_sample_params` gained an `e: int` branch.
+  Verified host-side: 12/12 families generate, all reference.py parse, param sampling correct.
 - Test: `tests/cpu/environments/test_kernelgen2_hard.py` — holdout families excluded
   from train split, shapes scale, base-eval gate function rejects saturated holdouts.
 

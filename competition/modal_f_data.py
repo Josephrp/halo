@@ -23,8 +23,10 @@ OUT_DATASET = "Tonic/halo-ws-data-ws4"
 TRAIN_SEED = 4242  # disjoint from holdout seed 9917
 HOLDOUT_SEED = 9917
 BLOCKS_PER_MODEL = 1500
-MODELS = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-1.8B", "Qwen/Qwen3-0.6B"]
-CONFIGS = [(4, 64, True), (4, 64, False), (8, 64, True), (4, 128, True)]
+MODELS = ["Qwen/Qwen3-4B-Instruct-2507", "Qwen/Qwen3-1.8B", "Qwen/Qwen3-0.6B",
+          "openai/gpt-oss-20b"]  # gpt-oss adds dense 2-D matrices + MXFP4-dequantized MoE experts
+CONFIGS = [(4, 64, True), (4, 64, False), (8, 64, True), (4, 128, True),
+           (4, 32, True), (8, 32, True)]  # block=32 rows match the MXFP4 group size
 
 app = modal.App("halo-ws-f-data")
 image = (
@@ -72,15 +74,34 @@ def gen(tag: str = "ws4", holdout_per_model: int = 100) -> dict:
     def dump(rows):
         return "".join(json.dumps(r, sort_keys=True) + "\n" for r in rows)
 
+    def merged(existing_path: str, new_rows: list) -> list:
+        """Accumulate: download the split if a previous run uploaded it, dedup by content key."""
+        seen, out = set(), []
+        try:
+            from huggingface_hub import hf_hub_download
+            local = hf_hub_download(OUT_DATASET, existing_path, repo_type="dataset")
+            with open(local, encoding="utf-8") as fh:
+                old = [json.loads(l) for l in fh if l.strip()]
+        except Exception:
+            old = []
+        for r in old + new_rows:
+            key = (r["model"], r["block_id"], r["seed"], r["bits"], r["block"], r["pin"])
+            if key not in seen:
+                seen.add(key)
+                out.append(r)
+        return out
+
+    train_rows = merged("train.jsonl", train_rows)
+    hold_rows = merged("holdout.jsonl", hold_rows)
     upload_file(path_or_fileobj=dump(train_rows).encode(), path_in_repo="train.jsonl",
-                repo_id=OUT_DATASET, repo_type="dataset", commit_message=f"ws4 train rows ({tag})")
+                repo_id=OUT_DATASET, repo_type="dataset", commit_message=f"ws4 train rows ({tag}, {len(train_rows)} total)")
     upload_file(path_or_fileobj=dump(hold_rows).encode(), path_in_repo="holdout.jsonl",
-                repo_id=OUT_DATASET, repo_type="dataset", commit_message=f"ws4 holdout rows ({tag})")
+                repo_id=OUT_DATASET, repo_type="dataset", commit_message=f"ws4 holdout rows ({tag}, {len(hold_rows)} total)")
     card = (
         "---\nlicense: apache-2.0\ntags: [halo-competition, whitecircle-halo-competition, weightspace]\n"
         "---\n\n# halo-ws-data-ws4\n\nProcedurally generated quantized-weight payload dataset for the "
         "White Circle Halo Competition (track ft-hf, F model). Blocks are real float32 slices of "
-        "Qwen3-4B/1.8B/0.6B weights (train seed 4242, holdout seed 9917, disjoint); labels are the "
+        "Qwen3-4B/1.8B/0.6B and openai/gpt-oss-20b weights (dense 2-D matrices plus MXFP4-dequantized MoE experts; train seed 4242, holdout seed 9917, disjoint); labels are the "
         "deterministic reference quantizer's payloads (wsgen.quantize_block_codes), kept only when "
         "they pass payload_decode (rel <= 1e-3 vs the fake-quantized reference). No third-party data.\n"
         "Team lead: @Josephrp.\n"

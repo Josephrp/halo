@@ -40,8 +40,12 @@ model made by our model" needs exact (or corrector-closed) codes, not just valid
 
 ### Phase 1 — data work (procedural, license-clean; CPU + one L4 for block freezing)
 - Generate 20k–50k blocks from real weights of several models (Qwen3-4B, Qwen3-0.6B/1.8B,
-  Mistral-7B if memory allows), all layer types, seeds disjoint from holdout 9917.
-- Configs per block: (bits, block, pin) ∈ {(4,64,True), (4,64,False), (8,64,True), (4,128,True)}.
+  openai/gpt-oss-20b: dense 2-D matrices plus MXFP4-dequantized MoE experts via
+  ws_ab.freeze_blocks(include_mxfp4=True), streaming so only selected tensors load), all layer
+  types, seeds disjoint from holdout 9917. Relaunches accumulate into the same ws4 splits (dedup
+  by model/block/config), so new families append without regenerating.
+- Configs per block: (bits, block, pin) ∈ {(4,64,True), (4,64,False), (8,64,True), (4,128,True),
+  (4,32,True), (8,32,True)} — block=32 rows match the MXFP4 group size of gpt-oss experts.
 - Labels: reference payload from `wsgen.quantize_block_codes`, kept only if it passes
   `payload_decode` vs fake-quant reference (rel ≤ 1e-3) — same filter as `modal_f_sft.build_rows`.
 - Prompt variants in the mix: with-scale, without-scale, two-turn (scale → codes), so the

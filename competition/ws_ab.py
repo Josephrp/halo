@@ -53,25 +53,106 @@ def select_block_indices(n_matrices: int, total_elems: list[int], n_blocks: int,
     return pool[:n_blocks]
 
 
-def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK) -> list[dict[str, Any]]:
-    """Load the model's 2-D matrices and sample real float32 chunks. GPU-side (needs torch)."""
-    import torch  # lazy: GPU-side only
+_E2M1_LUT = None  # 16-entry lookup: e2m1 bit pattern -> float
+_E4M3_LUT = None  # 256-entry lookup: e4m3 uint8 -> float
+
+
+def _e2m1_lut():
+    global _E2M1_LUT
+    if _E2M1_LUT is None:
+        import numpy as np
+        vals = [0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0]
+        _E2M1_LUT = np.array(vals + [-v for v in vals], dtype=np.float32)
+    return _E2M1_LUT
+
+
+def _e4m3_lut():
+    global _E4M3_LUT
+    if _E4M3_LUT is None:
+        import numpy as np
+        lut = np.zeros(256, dtype=np.float32)
+        for u in range(256):
+            sign = -1.0 if u & 0x80 else 1.0
+            exp = (u >> 3) & 0xF
+            man = u & 0x7
+            if exp == 0:
+                lut[u] = sign * (man / 8.0) * (2.0 ** -6)
+            elif exp == 15 and man == 7:
+                lut[u] = np.nan
+            else:
+                lut[u] = sign * (1.0 + man / 8.0) * (2.0 ** (exp - 7))
+        _E4M3_LUT = lut
+    return _E4M3_LUT
+
+
+def mxfp4_dequant(blocks, scales):
+    """Dequantize an MXFP4 tensor (uint8 e2m1 blocks + uint8 e4m3 scales) to float32.
+
+    blocks: (..., S, 16), scales: (..., S). Accepts numpy arrays or torch tensors.
+    """
+    import numpy as np
+    b = blocks.cpu().numpy() if hasattr(blocks, "cpu") else np.asarray(blocks)
+    s = scales.cpu().numpy() if hasattr(scales, "cpu") else np.asarray(scales)
+    b = np.asarray(b, dtype=np.uint8)
+    s = np.asarray(s, dtype=np.uint8)
+    return _e2m1_lut()[b] * _e4m3_lut()[s][..., None]
+
+
+def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
+                  include_mxfp4: bool = True) -> list[dict[str, Any]]:
+    """Sample real float32 chunks from the model's matrices (torch/safetensors side).
+
+    Eligible matrices: 2-D tensors with both dims >= chunk, plus (optionally) gpt-oss-style
+    MXFP4 expert tensors (4-D uint8 ``*_blocks`` with a ``*_scales`` sibling), dequantized
+    to float32 and treated as 2-D (leading, S*16). Only tensors that own a selected block
+    are loaded into RAM, so large checkpoints (e.g. openai/gpt-oss-20b) work on one GPU.
+    """
+
     from huggingface_hub import snapshot_download
-    from safetensors.torch import load_file
+    from safetensors import safe_open
 
     snap = snapshot_download(model_name)
-    mats: list[tuple[str, Any]] = []
+    # Pass 1: header-only scan -> eligible matrices (name, shape, file, kind).
+    mats: list[dict[str, Any]] = []
     for f in sorted(Path(snap).glob("*.safetensors")):
-        for name, t in load_file(str(f)).items():
-            if t.dim() == 2 and t.shape[0] >= chunk and t.shape[1] >= chunk:
-                mats.append((name, t.float().cpu()))
-    idx = select_block_indices(len(mats), [m.shape[0] * m.shape[1] for _, m in mats], n_blocks, seed, chunk)
+        with safe_open(str(f), framework="np") as sf:
+            names = set(sf.keys())
+            for name in names:
+                sl = sf.get_slice(name)
+                shape = tuple(sl.get_shape())
+                dtype = str(sl.get_dtype())
+                if len(shape) == 2 and min(shape) >= chunk:
+                    mats.append({"name": name, "shape": shape, "file": str(f), "kind": "dense"})
+                elif (include_mxfp4 and len(shape) == 4 and dtype == "UINT8" and name.endswith("_blocks")
+                      and name.replace("_blocks", "_scales") in names):
+                    lead = 1
+                    for d in shape[:-2]:
+                        lead *= d
+                    mats.append({"name": name, "shape": (lead, shape[-2] * shape[-1]),
+                                 "file": str(f), "kind": "mxfp4"})
+
+    idx = select_block_indices(len(mats), [m["shape"][0] * m["shape"][1] for m in mats], n_blocks, seed, chunk)
+
+    # Pass 2: load only the tensors that own a selected block.
+    cache: dict[tuple[str, str], Any] = {}
     blocks = []
-    for bi, (mi, off) in enumerate(idx):
-        name, m = mats[mi]
-        flat = m.reshape(-1)
-        vals = flat[off : off + chunk].tolist()
-        blocks.append({"block_id": f"{name}#{off}", "layer": name, "offset": off,
+    for mi, off in idx:
+        meta = mats[mi]
+        key = (meta["file"], meta["name"])
+        if key not in cache:
+            with safe_open(meta["file"], framework="np") as sf:
+                t = sf.get_tensor(meta["name"])
+                if meta["kind"] == "mxfp4":
+                    sc = sf.get_tensor(meta["name"].replace("_blocks", "_scales"))
+                    t = mxfp4_dequant(t, sc)
+                    lead = 1
+                    for d in t.shape[:-1]:
+                        lead *= d
+                    t = t.reshape(lead, -1)
+            cache[key] = t
+        flat = cache[key].reshape(-1)
+        vals = [float(v) for v in flat[off : off + chunk]]
+        blocks.append({"block_id": f"{meta['name']}#{off}", "layer": meta["name"], "offset": off,
                        "seed": seed, "chunk": vals})
     return blocks
 
