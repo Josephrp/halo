@@ -20,7 +20,7 @@ from __future__ import annotations
 import modal
 
 OUT_DATASET = "Tonic/halo-kernel-traj-v2"
-CASES = "competition/data/kernels18"
+PROBS_REPO = "Tonic/halo-kernel-probs-18"  # cases are downloaded at runtime, not bundled (image builds were stalling)
 
 app = modal.App("halo-kernel-teacher")
 image = (
@@ -76,7 +76,8 @@ def gen(tag: str = "v2", samples: int = 8, provider: str = "nebius",
         return v, fs, pv, ps
 
     logging.basicConfig(level=logging.INFO)
-    data = Path("/workspace") / CASES
+    from huggingface_hub import snapshot_download
+    data = Path(snapshot_download(PROBS_REPO, repo_type="dataset"))
     rows = [json.loads(l) for l in (data / "train.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
     if limit:
         rows = rows[:limit]
