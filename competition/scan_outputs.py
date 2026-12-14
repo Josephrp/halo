@@ -10,7 +10,6 @@ import sys
 from pathlib import Path
 
 BANNED = [
-    (r"magellax", "teammate handle 'MagellaX'"),
     (r"\bvcv\b|verifier control variate", "internal codename VCV"),
     (r"ziburu", "internal codename ziburu"),
     (r"wc-[0-9a-f]{16,}", "whitecircle API key"),

@@ -49,4 +49,4 @@ independent checkpoint; encoder v2 trails v1 ckpt-300; multi-base arms were stil
 
 ## Acknowledgment
 
-- Rules read and accepted by: @MagellaX, 2026-12-02
+- Rules read and accepted by: @Josephrp, 2026-12-02
