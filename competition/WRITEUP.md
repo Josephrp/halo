@@ -233,13 +233,21 @@ content rather than a copy of the origin checkpoint — a viable, cheap, fast pa
 with identical or similar capabilities, and to personalized efficient models that carry none of the origin
 model's IP baggage. That is the democratization we set out to demonstrate.
 
-## Latest models and evals (live Hub scan, 2026-12-10 ~20:50 UTC)
+## Latest models and evals (live Hub scan, 2026-12-14 ~05:30 UTC)
 
-- Multi-base kernel-engine arms on the Hub: `Tonic/halo-kernel-w-sft-ministral8b` (LoRA r=64, 1.0 epoch on 1955
-  verified rows of `Tonic/halo-kernel-traj-v2/sft.jsonl`, base `mistralai/Ministral-3-8B-Instruct-2512-BF16`) and
-  `Tonic/halo-kernel-w-sft-luciole1b` (same recipe, base `OpenLLM-France/Luciole-1B-Instruct-1.1`), trained with
-  Halo on a Daytona RTX 4090; their model cards auto-update from `Tonic/halo-demo-v1`. The other arm repos are
-  linked in the inventory above (`w-sft-gptoss20b`, `w-sft-gemma4`, `ws-f-sft-*`).
+- Multi-base arms on the Hub: `Tonic/halo-kernel-w-sft-ministral8b` (base `mistralai/Ministral-3-8B-Instruct-2512-BF16`),
+  `Tonic/halo-kernel-w-sft-gptoss20b` + `Tonic/halo-ws-f-sft-gptoss20b` (base `openai/gpt-oss-20b`),
+  `Tonic/halo-kernel-w-sft-gemma4` (base `google/gemma-4-26B-A4B-it`) and `Tonic/halo-kernel-w-sft-luciole1b` (base
+  `OpenLLM-France/Luciole-1B-Instruct-1.1`) — LoRA r=64, 1.0 epoch on 1955 verified rows of
+  `Tonic/halo-kernel-traj-v2/sft.jsonl`, trained with Halo on a Daytona RTX 4090; their cards auto-update from
+  `Tonic/halo-demo-v1`. Materialized/full models: `Tonic/halo-ws-f-materialized-{gptoss20b,gemma4e2b,luciole1b}`,
+  `Tonic/halo-wf-materialized-fast`, `Tonic/halo-full-luciole1b`, `Tonic/halo-full-partial-luciole1b`.
+- Cross-base write-in holds (measured, `Tonic/halo-demo-v1` h2h_*.json): `halo-ws-f-materialized-gemma4e2b` ppl ratio
+  1.0001 vs its own base `google/gemma-4-E2B-it` and MMLU +0.010 (0.397 vs 0.387, n=300);
+  `halo-ws-f-materialized-luciole1b` ppl ratio 1.000 vs its own base; the full write-in `halo-full-luciole1b`
+  gains MMLU +0.063 (0.183 vs 0.120, n=300) and the partial write-in `halo-full-partial-luciole1b` reaches ppl ratio
+  0.847 — better than its ancestor base. (`halo-ws-f-materialized-gptoss20b` ppl 1.651 vs the Qwen slice is a
+  cross-base comparison, reported with that caveat.)
 - Weight-space demo artifacts: `Tonic/halo-ws-demo-qwen3-0.6b-i4` — a real Qwen3-0.6B re-encoded to int4
   (block=64, pin=true): size 1503.3 MB -> 997.6 MB (66.4%), ppl on a seeded WikiText-2 slice 3.6111 -> 3.9108
   (delta +0.2998). `Tonic/halo-ws-f-demo-final` / `Tonic/halo-ws-f-demo-ckpt100` — checkpoints assembled from
