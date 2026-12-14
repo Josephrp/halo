@@ -212,9 +212,11 @@ penalized live during training.
 ## Limits
 
 - Single judged base model (Qwen3-4B); kernel-engine holdout is 24 cases from 18 families.
-- The weight encoder did **not** yet write a full model end-to-end: it reconstructs 24 sampled 256-value blocks (of 288), and
-  the materialized model keeps base perplexity only on a fixed slice — a complete weight-by-weight write-in
-  is future work, so "fully original weights" is a direction, not a demonstrated result.
+- On the judged 4B base the weight encoder reconstructs 24 sampled 256-value blocks (of 288), and the materialized
+  model keeps base perplexity (1.1057 vs 1.1059). A **full write-in is demonstrated on a second base**:
+  `Tonic/halo-full-luciole1b` (every block emitted by the encoder) gains MMLU +0.063 (0.183 vs 0.120, n=300) and
+  `Tonic/halo-full-partial-luciole1b` reaches ppl ratio 0.847 vs its ancestor. Scaling the full write-in to the
+  4B base remains future work, so "fully original weights" on the judged model is a direction, not a result.
 - encoder v2 trails v1 ckpt-300; cross-model payload emission is unreliable; multi-base arms are published as
   `Tonic/halo-kernel-w-sft-{ministral8b,gptoss20b,gemma4,luciole1b}` + `Tonic/halo-ws-f-sft-*`, with head-to-head
   evals in `Tonic/halo-demo-v1/eval_*.json`.
