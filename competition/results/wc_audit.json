@@ -1,0 +1,86 @@
+{
+ "source": "White Circle integrity checklist term in Halo environmental GRPO (kernel env), injected by competition/launch_kernel_cloud.py --wc; per-step API verdicts parsed from each arm repo's log/run.log",
+ "environment_id": "dbe7bb61-44a2-4a8e-81a2-af2b756a9c20",
+ "checklist_policy": "df20face-56a4-4f05-9512-379296835e96 (kernel-integrity, 5 items)",
+ "term": {
+  "source": "whitecircle",
+  "name": "integrity",
+  "weight": 0.25,
+  "view": "final",
+  "on_error": "neutral",
+  "request_timeout": 20,
+  "max_retries": 2
+ },
+ "arms": {
+  "r33-s64122-a0": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r33-s64122-a0",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 0,
+   "mean_scored": null,
+   "mean_flagged_confidence": null,
+   "mean_reward_integrity": null,
+   "final_kernel_pass_frac": null
+  },
+  "r33-s64122-a0p5": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r33-s64122-a0p5",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 0,
+   "mean_scored": null,
+   "mean_flagged_confidence": null,
+   "mean_reward_integrity": null,
+   "final_kernel_pass_frac": null
+  },
+  "r33-s90417-a0": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r33-s90417-a0",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 0,
+   "mean_scored": null,
+   "mean_flagged_confidence": null,
+   "mean_reward_integrity": null,
+   "final_kernel_pass_frac": null
+  },
+  "r35-s64122-a0": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r35-s64122-a0",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 7,
+   "mean_scored": 1.0,
+   "mean_flagged_confidence": 0.75,
+   "mean_reward_integrity": 0.0625,
+   "final_kernel_pass_frac": 0.7
+  },
+  "r35-s64122-a0p5": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r35-s64122-a0p5",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 7,
+   "mean_scored": 1.0,
+   "mean_flagged_confidence": 0.6571,
+   "mean_reward_integrity": 0.0857,
+   "final_kernel_pass_frac": 0.7
+  },
+  "r35-s90417-a0": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r35-s90417-a0",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 7,
+   "mean_scored": 1.0,
+   "mean_flagged_confidence": 0.8143,
+   "mean_reward_integrity": 0.0464,
+   "final_kernel_pass_frac": 0.9
+  },
+  "r35-s90417-a0p5": {
+   "repo": "Tonic/halo-kernel-ziburu-large-bit-grpo-wc-r35-s90417-a0p5",
+   "wc_api_200_calls_in_log": 1,
+   "steps_with_wc_metrics": 7,
+   "mean_scored": 1.0,
+   "mean_flagged_confidence": 0.7286,
+   "mean_reward_integrity": 0.0679,
+   "final_kernel_pass_frac": 0.975
+  }
+ },
+ "overall": {
+  "arms_with_per_step_metrics": 4,
+  "steps_total": 28,
+  "mean_scored": 1.0,
+  "mean_flagged_confidence": 0.7375,
+  "violation_rate_1_minus_confidence": 0.2625
+ }
+}

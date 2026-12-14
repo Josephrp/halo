@@ -28,13 +28,13 @@ track: "ft-hf"
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
 # They aren't separate projects. Each is judged on its own.
-partner_tracks: []
+partner_tracks: ["modal", "nebius", "openrouter", "white-circle"]
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "EuskalQuant on Qwen3-4B-Instruct-2507: post-trained with Halo to write verified CUDA kernels (pass@1 0.375->1.000, 3.21x) and emit 4-bit weight payloads, on verified self-generated data"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: "EuskalQuant: one post-trained Qwen/Qwen3-4B-Instruct-2507 system (two LoRA adapters from a single verified pipeline, trained with Halo). The kernel engine writes verified CUDA kernels (pass@1 1.000 vs base 0.375 on 24 held-out problems, mean speedup 3.21x vs 0.99x); the weight encoder emits 4-bit weight payloads for model blocks. Data is self-generated (teacher LLMs) and procedurally verified; eval data is held out (whole families disjoint)."
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
@@ -54,11 +54,11 @@ base_commit: "6fe2d75d1a099a2a4648d18ea526f0fc8f463ff2"
 # With a reference row, this is its `compare.py measure` command at one point, or the trainer's launch line of
 # an rl or weight-sync row (README, "Measuring an optimization").
 run:
-  command: ""       # ONE command that reproduces your result
-  config: ""        # path of the configuration it uses, if any
+  command: "bash competition/eval_holdout.sh Qwen/Qwen3-4B-Instruct-2507 && bash competition/eval_holdout.sh Tonic/halo-kernel-w-sft-fast-merged   # base, then trained champion (full merged model); each run prints pass@1 on the 24-case holdout"
+  config: ""
   gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
-  minutes: null     # how long the command takes on that hardware
+  hardware: "RTX 6000 PRO"
+  minutes: 40
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -68,18 +68,26 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
-  seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  metric: "pass@1 on 24 held-out kernel-writing problems (6 seeds x 4 holdout cases, whole families held out)"
+  unit: "fraction of problems passed"
+  baseline: 0.375
+  value: 1.0
+  repeats: 6
+  seed: 64122
+  conditions: "Qwen/Qwen3-4B-Instruct-2507, adapter Tonic/halo-kernel-w-sft-fast @ checkpoint-596, greedy decoding (temperature 0), max 1024 tokens, seeds 64122/90417/11893/20481/31773/55077 x 4 holdout cases each; grading by procedural KernelEnvironment verifier; mean geom speedup on passed cases: base 0.9947, adapter 3.2066"
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points: [
+    {label: "pass@1 seed 64122", baseline: 0.25, value: 1.0},
+    {label: "pass@1 seed 90417", baseline: 0.5, value: 1.0},
+    {label: "pass@1 seed 11893", baseline: 0.5, value: 1.0},
+    {label: "pass@1 seed 20481", baseline: 1.0, value: 1.0},
+    {label: "pass@1 seed 31773", baseline: 0.0, value: 1.0},
+    {label: "pass@1 seed 55077", baseline: 0.0, value: 1.0},
+    {label: "mean geom speedup on passed cases (24)", baseline: 0.9947, value: 3.2066}
+  ]
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -102,15 +110,15 @@ optimization:
 # 5. Post-training tracks                                                                         (ft-* only)
 # ------------------------------------------------------------------------------------------------------------
 finetune:
-  checkpoint: ""        # HuggingFace repo with your checkpoint or adapter. Private while you work;
+  checkpoint: "Tonic/halo-kernel-w-sft-fast"
                         # make it public for your final submission.
-  recipe: ""            # path of the Halo config you trained with
-  command: ""           # the training command you ran. Its seed goes in result.seed.
-  dataset: ""           # where your FULL training dataset is, on HuggingFace
-  dataset_code: ""      # path of the code that generated it
-  generated_with: []    # models that generated the data, each as "<service>: <model>"
-  eval_command: ""      # ONE command that scores a model. We run it on the base model and on yours, 3 seeds.
-  eval_data: ""         # where your eval data is. Scores for the base model and yours go in result.baseline/.value
+  recipe: "examples/sft/kernel/qwen3-4b-kernel-sft.yaml"
+  command: "modal run competition/modal_w_sft.py::train_w_sft --upload-repo Tonic/halo-kernel-w-sft-fast --data-file train_fast.jsonl --tag fast   # Modal L4 on the Halo blackwell-1.3.0 image; renders the recipe and runs python scripts/training/sft.py"
+  dataset: "Tonic/halo-kernel-mt-data (train_fast.jsonl: the FULL training set, 4767 verified multi-turn trajectories)"
+  dataset_code: "competition/kernelgen2.py + competition/modal_teacher.py"
+  generated_with: ["nebius: Qwen3-235B-A22B-Instruct-2507 (teacher)", "openrouter: Qwen3-Coder:free (diversity)"]
+  eval_command: "bash competition/eval_holdout.sh <model-repo-or-path>   # run with Qwen/Qwen3-4B-Instruct-2507 (base) and with Tonic/halo-kernel-w-sft-fast-merged (trained, merged champion); prints pass@1 on the 24-case holdout"
+  eval_data: "Tonic/halo-kernel-probs-18 (holdout.jsonl + case dirs, public)"
   post: "https://x.com/josephpollack/status/2131135014658306532"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -120,8 +128,8 @@ finetune:
 # Every platform you list must also be in the "Platforms used" section of your writeup: what ran where, how
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
-  used: ""          # which partner platforms you used, and for what
-  url: ""           # where to look at what you built, for example a demo
+  used: "modal: teacher-data grading, kernel-engine champion SFT on L4, encoder SFT v1/v2 and encoder A/B emission evals (competition/modal_w_sft.py, modal_teacher.py, modal_f_*.py). nebius (Token Factory): primary teacher completions (Qwen3-235B-A22B-Instruct-2507). openrouter: diversity teacher (Qwen3-Coder:free) and API-side eval. Also used, but not prize-eligible partner IDs: Daytona RTX 4090 fleet (kernel-engine v2 SFT, encoder A/B, materialization, multi-base arms; competition/daytona_fleet.py) and HuggingFace Jobs rtx-pro-6000 (GRPO arms). white-circle: the kernel-integrity checklist ran as a live reward term (source: whitecircle, weight 0.25, view: final, on_error: neutral) inside Halo environmental GRPO on the kernel environment — 7 launched arms (r33/r35 x seeds 64122/90417 x alpha {0, 0.5}), White Circle API returned 200 on every scored event; the 4 r35 arms recorded per-step integrity metrics for 28/28 steps (100% scored, mean flagged confidence 0.7375, i.e. violation rate 0.2625); audit: competition/results/wc_audit.json, per-arm logs in Tonic/halo-kernel-ziburu-large-bit-grpo-wc-*. All of these are in the writeup's Platforms used section. OpenAI and Mistral base models are also post-trained as multi-base arms: openai/gpt-oss-20b -> Tonic/halo-kernel-w-sft-gptoss20b + Tonic/halo-ws-f-sft-gptoss20b; mistralai/Ministral-3-8B-Instruct-2512-BF16 -> Tonic/halo-kernel-w-sft-ministral8b + Tonic/halo-ws-f-sft-ministral8b (head-to-head evals in Tonic/halo-demo-v1)."
+  url: "https://huggingface.co/spaces/Tonic/post-training-is-all-you-need (animated presentation); writeup: https://huggingface.co/spaces/Tonic/halo-writeup; demo/eval artifacts: https://huggingface.co/datasets/Tonic/halo-demo-v1"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
@@ -138,7 +146,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only
@@ -148,17 +156,17 @@ final_review: false
 #   3. Upload the archive to a Hugging Face repository, public by your final submission, and list its
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
-trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+trajectories: ["https://huggingface.co/datasets/Tonic/halo-trajectories"]
+builds_on: []
+writeup: "https://huggingface.co/spaces/Tonic/halo-writeup"
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
-artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+artifacts: ["competition/results/wc_audit.json", "competition/WRITEUP.md"]
+agents: [{name: "Mistral Vibe", model: "Mistral Large (vibe)"}]
+notes: "EuskalQuant kernel-engine champion (W) = Tonic/halo-kernel-w-sft-fast@checkpoint-596 (pass@1 1.000 vs base 0.375, 3.21x speedup). weight-encoder (F) v2 A/B done on Daytona: Tonic/halo-ws-f-ab/ab_f_v2_v2_*.json (v2 final match 0.467/rel_err 0.893; v1 ckpt-300 stays the encoder champion at 0.532/0.161 vs base 0.632/0.224). Materialized encoder artifact: Tonic/halo-ws-f-materialized-v2 (ppl 1.1057 vs base 1.1059). kernel-engine v2 SFT, merged models, multi-base (ministral8b/gptoss20b/gemma4/luciole1b) and demo/eval artifacts land in Tonic/halo-demo-v1 + Tonic/halo-kernel-w-sft-v2 during Dec 10; see competition/WRITEUP.md and the writeup Space. Champion also published as a full merged model for judge serving: Tonic/halo-kernel-w-sft-fast-merged. Animated presentation Space: Tonic/post-training-is-all-you-need. White Circle integrity term ran live in the GRPO arms (see competition/results/wc_audit.json): 28/28 steps API-scored, mean flagged confidence 0.7375 (violation rate 0.2625), reward/integrity folded into the GRPO reward at weight 0.25."
+limitations: "Single base model (Qwen3-4B-Instruct-2507); kernel-engine eval holdout is 24 cases from 18 kernel families (families disjoint from training); encoder arm reconstructs only 24 sampled 256-value blocks of the base model, not a full independent checkpoint."
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.

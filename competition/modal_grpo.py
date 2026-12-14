@@ -80,8 +80,8 @@ def train_grpo(upload_repo: str = OUT_REPO):
         _wait_health("http://localhost:30000/health")
         logging.info("sglang healthy")
 
-        # 4. trainer config: vcv recipe, warm start, 30 steps, localhost rollout
-        recipe = yaml.safe_load(Path("/workspace/examples/grpo/environmental/kernel/qwen3-4b-kernel-vcv.yaml").read_text())
+        # 4. trainer config: ziburu recipe, warm start, 30 steps, localhost rollout
+        recipe = yaml.safe_load(Path("/workspace/examples/grpo/environmental/kernel/qwen3-4b-kernel-grpo.yaml").read_text())
         recipe["model_name_or_path"] = "Qwen/Qwen3-4B-Instruct-2507"
         recipe["resume_from_checkpoint"] = adapter_dir  # warm start from SFT LoRA checkpoint
         recipe["rollout_server_url"] = "http://localhost:30000"
@@ -103,7 +103,7 @@ def train_grpo(upload_repo: str = OUT_REPO):
             logging.info("trl missing; installing into /usr/bin/python3 at runtime")
             subprocess.run(["/usr/bin/python3", "-m", "pip", "install", "--quiet", "--break-system-packages", "trl==1.14.2"], check=True, env=env, cwd="/workspace")
         logging.info("trainer python: /usr/bin/python3")
-        subprocess.run(["/usr/bin/python3", "-m", "competition.train_kernel_vcv", str(recipe_path)],
+        subprocess.run(["/usr/bin/python3", "-m", "competition.train_ziburu_large_bit", str(recipe_path)],
                        cwd="/workspace", check=True, env=env)
 
         # 5. holdout eval against the live server

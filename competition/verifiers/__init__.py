@@ -9,44 +9,26 @@ ws env), and each must pass its own adversarial test suite (tests/cpu) before us
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import yaml
 
 from halo.environments.tasks.coding.kernels import run_kernel_verifier
+from halo.environments.tasks.coding.verifier_registry import (
+    VerifierFn,
+    VerifierResult,
+    get_verifier as _get,
+    register_verifier as _register,
+    verifier_names,
+)
 
-
-@dataclass(frozen=True)
-class VerifierResult:
-    passed: bool
-    score: float  # 0..1
-    details: dict[str, Any] = field(default_factory=dict)
-
-
-VerifierFn = Callable[[dict[str, Any], dict[str, Any]], VerifierResult]
-
-_REGISTRY: dict[str, VerifierFn] = {}
-
-
-def register(name: str, fn: VerifierFn | None = None):
-    def deco(f: VerifierFn) -> VerifierFn:
-        if name in _REGISTRY:
-            raise ValueError(f"verifier {name!r} already registered")
-        _REGISTRY[name] = f
-        return f
-
-    return deco(fn) if fn is not None else deco
-
-
-def get(name: str) -> VerifierFn:
-    return _REGISTRY[name]
-
-
-def names() -> list[str]:
-    return sorted(_REGISTRY)
+# The registry lives in halo so verifiers ship as halo environments; this module registers the
+# competition's verifiers into it and re-exports the decorator/getter under the old names.
+register = _register
+get = _get
+get_verifier = _get  # halo-registry name
+names = verifier_names
 
 
 @register("payload_decode")

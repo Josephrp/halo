@@ -26,13 +26,6 @@ import math
 from pathlib import Path
 
 MODEL = "Qwen/Qwen3-4B-Instruct-2507"
-
-
-def _attn_kw(model_id: str) -> dict:
-    # gemma-4's audio tower refuses sdpa and its sdpa forward hits device-side asserts on some
-    # GPUs; eager propagates to sub-configs and loads the composite (verified on a Lium pod,
-    # transformers 5.24.1)
-    return {"attn_implementation": "eager"} if "gemma-4" in model_id.lower() else {}
 AB_DATASET = "Tonic/halo-ws-f-ab"
 BITS, BLOCK = 4, 64
 CHUNK = 256  # values per sampled block
@@ -74,7 +67,7 @@ def _decode(payload: dict, chunk: list[float]) -> tuple[list[float], float]:
     return dec[: len(chunk)], float(rel)
 
 
-def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str, base: str = MODEL) -> dict:
+def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str) -> dict:
     import numpy as np
     import torch
     from safetensors import safe_open
@@ -119,7 +112,7 @@ def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str,
                "emitted_files": used, "variant": variant}
 
     # 3. write decoded values into the base model's safetensors
-    snap = snapshot_download(base)
+    snap = snapshot_download(MODEL)
     tensors: dict[str, torch.Tensor] = {}
     files = sorted(Path(snap).glob("*.safetensors"))
     for f in files:
@@ -130,17 +123,6 @@ def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str,
     for bid, (layer, off, vals, rel) in decoded.items():
         if layer not in tensors:
             log.warning("tensor %s not found, skip", layer)
-            continue
-        # MXFP4-native bases (e.g. gpt-oss-20b): re-quantize into *_blocks/*_scales instead of
-        # writing float32 — preserves the checkpoint's storage format so it stays loadable
-        if layer.endswith("_blocks") and (layer[: -len("_blocks")] + "_scales") in tensors:
-            from competition.ws_ab import mxfp4_quant
-            blocks_u8, scales_u8 = mxfp4_quant(vals)  # 256 floats -> 128 bytes + 8 scales
-            bt = tensors[layer].reshape(-1)
-            st = tensors[layer[: -len("_blocks")] + "_scales"].reshape(-1)
-            bt[off // 2 : off // 2 + blocks_u8.size] = torch.from_numpy(blocks_u8.reshape(-1))
-            st[off // 32 : off // 32 + scales_u8.size] = torch.from_numpy(scales_u8)
-            n_written += 1
             continue
         t = tensors[layer]
         flat = t.reshape(-1)
@@ -171,8 +153,8 @@ def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str,
 
     # 5. functional proof: load, sanity-generate, chunked ppl head-to-head vs base
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(base)
-    model = AutoModelForCausalLM.from_pretrained(str(out_dir), torch_dtype=torch.bfloat16, device_map="auto", **_attn_kw(base))
+    tok = AutoTokenizer.from_pretrained(MODEL)
+    model = AutoModelForCausalLM.from_pretrained(str(out_dir), torch_dtype=torch.bfloat16, device_map="auto")
     model.eval()
     msgs = [{"role": "user", "content": "Write a Python function that returns the n-th Fibonacci number."}]
     text = tok.apply_chat_template(msgs, tokenize=False, add_generation_prompt=True)
@@ -205,7 +187,7 @@ def materialize(tag: str, emitted_names: list[str], variant: str, out_repo: str,
     del model
     import torch as _t
     _t.cuda.empty_cache()
-    base = AutoModelForCausalLM.from_pretrained(base, torch_dtype=_t.bfloat16, device_map="auto", **_attn_kw(base))
+    base = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=_t.bfloat16, device_map="auto")
     base.eval()
     ppl_base = chunked_ppl(base)
     log.info("ppl base=%.4f materialized=%.4f", ppl_base, ppl_mat)
@@ -314,7 +296,6 @@ if __name__ == "__main__":
     m.add_argument("--emitted", default="ab_f_v2_final_emitted.jsonl,ab_f_final_emitted.jsonl")
     m.add_argument("--variant", default="with_scale")
     m.add_argument("--out", default="Tonic/halo-ws-f-materialized-v2")
-    m.add_argument("--base", default=MODEL)
     g = sub.add_parser("merge")
     g.add_argument("--tag", required=True)
     g.add_argument("--adapter", required=True)
@@ -323,6 +304,6 @@ if __name__ == "__main__":
     g.add_argument("--wait-minutes", type=int, default=360)
     a = ap.parse_args()
     if a.cmd == "materialize":
-        print(materialize(a.tag, a.emitted.split(","), a.variant, a.out, a.base))
+        print(materialize(a.tag, a.emitted.split(","), a.variant, a.out))
     else:
         print(merge(a.tag, a.adapter, a.subfolder, a.out, a.wait_minutes))

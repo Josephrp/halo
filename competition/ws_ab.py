@@ -102,27 +102,6 @@ def mxfp4_dequant(blocks, scales):
     return vals * _e4m3_lut()[s][..., None, None]
 
 
-def mxfp4_quant(vals):
-    """Quantize float32 values (N, N % 32 == 0) to MXFP4: (blocks uint8 (N//32, 16), scales uint8 (N//32,)).
-
-    Inverse of mxfp4_dequant: per 32-element group, E4M3 scale = amax / 6.0 (E2M1 max) snapped to the
-    nearest E4M3 encoding; values snapped to nearest E2M1; high nibble = even element.
-    """
-    import numpy as np
-    v = np.asarray(vals, dtype=np.float32).reshape(-1, 32)
-    e2m1 = _e2m1_lut()
-    e4m3 = _e4m3_lut()
-    amax = np.abs(v).max(axis=1)
-    scale_f = np.maximum(amax / 6.0, 1e-12)
-    s_idx = np.argmin(np.abs(e4m3[None, :] - scale_f[:, None]), axis=1).astype(np.uint8)
-    scale = e4m3[s_idx][:, None]
-    q_idx = np.argmin(np.abs(v[..., None] / scale[..., None] - e2m1[None, None, :]), axis=-1)
-    even = q_idx[:, 0::2]
-    odd = q_idx[:, 1::2]
-    blocks = ((even << 4) | odd).astype(np.uint8)
-    return blocks, s_idx
-
-
 def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                   include_mxfp4: bool = True) -> list[dict[str, Any]]:
     """Sample real float32 chunks from the model's matrices (torch/safetensors side).
@@ -158,8 +137,6 @@ def freeze_blocks(model_name: str, n_blocks: int, seed: int, chunk: int = CHUNK,
                                  "file": str(f), "kind": "mxfp4"})
 
     idx = select_block_indices(len(mats), [m["shape"][0] * m["shape"][1] for m in mats], n_blocks, seed, chunk)
-    # MXFP4 re-quantization needs 32-element-aligned offsets
-    idx = [(mi, (off // 32) * 32 if mats[mi]["kind"] == "mxfp4" else off) for mi, off in idx]
 
     # Pass 2: load only the tensors that own a selected block.
     cache: dict[tuple[str, str], Any] = {}

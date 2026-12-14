@@ -39,8 +39,7 @@ def wait_adapter(api, repo: str, wait_minutes: int):
     while True:
         try:
             files = api.list_repo_files(repo)
-            if any(f.endswith("adapter_model.safetensors") or f.endswith("adapter_model.bin")
-                   or f == "config.json" for f in files):  # config.json: full merged model arm
+            if any(f.endswith("adapter_model.safetensors") or f.endswith("adapter_model.bin") for f in files):
                 log.info("adapter %s is up", repo)
                 return
         except Exception:
@@ -55,20 +54,14 @@ def load_base(base: str, adapter: str | None):
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
     big = any(k in base.lower() for k in ("gpt-oss", "gemma-4"))
-    # gpt-oss/gemma-4 releases are natively MXFP4/NVFP4-quantized; bnb 4-bit kwargs clash with
-    # their Mxfp4Config (GptOssForCausalLM.__init__ got an unexpected keyword argument)
     kw = dict(torch_dtype=torch.bfloat16, device_map="auto")
+    if big:
+        kw.update(load_in_4bit=True, bnb_4bit_compute_dtype=torch.bfloat16)
     tok = AutoTokenizer.from_pretrained(base)
     m = AutoModelForCausalLM.from_pretrained(base, **kw)
     if adapter:
-        from huggingface_hub import HfApi
-        files = HfApi().list_repo_files(adapter, repo_type="model")
-        if "adapter_config.json" in files:
-            from peft import PeftModel
-            m = PeftModel.from_pretrained(m, adapter)
-        else:
-            # some arms upload a full merged model, not a PEFT adapter
-            m = AutoModelForCausalLM.from_pretrained(adapter, **kw)
+        from peft import PeftModel
+        m = PeftModel.from_pretrained(m, adapter)
     m.eval()
     return m, tok
 

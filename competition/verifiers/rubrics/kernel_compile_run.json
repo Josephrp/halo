@@ -1,0 +1,19 @@
+{
+  "name": "kernel_compile_run",
+  "type": "python",
+  "description": "Compile and run an emitted GPU-kernel source against a gpu-mode task case in a sandbox; pass iff all task tests pass and the kernel is faster than the reference.",
+  "payload_schema": {
+    "source": "string: Python file defining `custom_kernel(data)`"
+  },
+  "context_schema": {
+    "sandbox": "SandboxExecutor",
+    "case_dir": "string: case directory containing task.yml, task.py, reference.py",
+    "task_py": "string",
+    "task_yml": "string",
+    "reference_src": "string",
+    "timeout": "number"
+  },
+  "implementation": "halo.environments.tasks.coding.kernels.run_kernel_verifier; registered in halo.environments.tasks.coding.verifier_registry and used by halo environment type 'kernel_mt'",
+  "scoring": "passed = verdict.all_pass and 'def custom_kernel' in source; score = kernel_objective(verdict, has_kernel, speedup_cap, dense_reward)",
+  "tests": "tests/cpu/competition/test_verifiers.py"
+}

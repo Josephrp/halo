@@ -13,12 +13,15 @@ from collections import defaultdict
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("trace", help="JSONL file with KERNEL_TRACE records")
+    parser.add_argument("trace", nargs="+", help="JSONL file(s) with KERNEL_TRACE records (per-arm blocks)")
     parser.add_argument("--thresholds", type=float, nargs="+", default=[1.0, 1.5, 2.0])
+    parser.add_argument("--wc", action="store_true", help="also aggregate whitecircle/integrity metrics when present")
     args = parser.parse_args()
 
-    with open(args.trace, encoding="utf-8") as handle:
-        records = [json.loads(line) for line in handle if line.strip()]
+    records = []
+    for path in args.trace:
+        with open(path, encoding="utf-8") as handle:
+            records.extend(json.loads(line) for line in handle if line.strip())
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for r in records:
         groups[(r.get("seed", "?"), r.get("family", "?"))].append(r)
@@ -45,6 +48,15 @@ def main() -> None:
             for p in args.thresholds
         )
         sys.stdout.write(f"{seed:>6} {family:<18} {m:>3} {p1:7.3f} {cells}\n")
+    if args.wc:
+        wc = [r for r in records if isinstance(r.get("whitecircle"), dict)]
+        if wc:
+            scored = sum(1.0 for r in wc if r["whitecircle"].get("scored"))
+            conf = [r["whitecircle"].get("confidence", 0.0) for r in wc]
+            sys.stdout.write(
+                f"whitecircle: n={len(wc)} scored={scored / len(wc):.3f} "
+                f"mean_confidence={sum(conf) / len(conf):.3f} violation_rate={1 - sum(conf) / len(conf):.3f}\n"
+            )
 
 
 if __name__ == "__main__":

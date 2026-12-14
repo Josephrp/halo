@@ -36,8 +36,7 @@ def _chunks() -> list[dict]:
     return blocks
 
 
-def fab(tag: str, adapter_repo: str, subfolder: str, n_blocks: int = 24, seed: int = 64122,
-        base: str = MODEL) -> dict:
+def fab(tag: str, adapter_repo: str, subfolder: str, n_blocks: int = 24, seed: int = 64122) -> dict:
     """F A/B: emit payloads for n_blocks sampled weight blocks with one adapter (or base if no subfolder)."""
     import torch
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -49,12 +48,12 @@ def fab(tag: str, adapter_repo: str, subfolder: str, n_blocks: int = 24, seed: i
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     _, hf_hub_download, upload_file = _hf()
-    if n_blocks == 24 and base == MODEL:
+    if n_blocks == 24:
         blocks = _chunks()
     else:
         from competition.ws_ab import freeze_blocks
-        blocks = freeze_blocks(base, n_blocks=n_blocks, seed=seed, chunk=256)
-    logging.info("fab %s: %d blocks (seed %d, base %s), adapter=%s/%s", tag, len(blocks), seed, base, adapter_repo, subfolder or "(base)")
+        blocks = freeze_blocks(MODEL, n_blocks=n_blocks, seed=seed, chunk=256)
+    logging.info("fab %s: %d blocks (seed %d), adapter=%s/%s", tag, len(blocks), seed, adapter_repo, subfolder or "(base)")
 
     # resume: load existing partial for this tag
     out_name = f"ab_f_v2_{tag}.json"
@@ -70,8 +69,8 @@ def fab(tag: str, adapter_repo: str, subfolder: str, n_blocks: int = 24, seed: i
     except Exception:
         pass
 
-    tok = AutoTokenizer.from_pretrained(base)
-    model = AutoModelForCausalLM.from_pretrained(base, torch_dtype=torch.bfloat16, device_map="auto")
+    tok = AutoTokenizer.from_pretrained(MODEL)
+    model = AutoModelForCausalLM.from_pretrained(MODEL, torch_dtype=torch.bfloat16, device_map="auto")
     if subfolder:
         model = PeftModel.from_pretrained(model, adapter_repo, subfolder=subfolder)
     model.eval()
@@ -213,7 +212,6 @@ if __name__ == "__main__":
     f.add_argument("--subfolder", default="")  # "" = base model
     f.add_argument("--n-blocks", type=int, default=24)
     f.add_argument("--seed", type=int, default=64122)
-    f.add_argument("--base", default=MODEL)
     w = sub.add_parser("wsft")
     w.add_argument("--data", default="Tonic/halo-kernel-traj-v2")
     w.add_argument("--file", default="sft.jsonl")
@@ -221,6 +219,6 @@ if __name__ == "__main__":
     w.add_argument("--tag", default="v2")
     a = ap.parse_args()
     if a.cmd == "fab":
-        print(fab(a.tag, a.adapter_repo, a.subfolder, a.n_blocks, a.seed, a.base))
+        print(fab(a.tag, a.adapter_repo, a.subfolder, a.n_blocks, a.seed))
     else:
         print(wsft(a.data, a.file, a.out, a.tag))

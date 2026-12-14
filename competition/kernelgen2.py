@@ -85,6 +85,89 @@ SPECS: dict[str, dict] = {
         "ref_body": "    x, dim = data\n    return x.sum(dim=dim)",
         "description": "Sum reduction of a matrix along one dimension.",
     },
+    "relu": {
+        "args": "size: int, seed: int",
+        "sizes": (10, 24),
+        "dtypes": ["float32", "float64"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen) * 2\n    return x",
+        "ret": "x",
+        "ref_body": "    x = data\n    return torch.relu(x)",
+        "description": "ReLU activation on a vector.",
+    },
+    "cumsum_1d": {
+        "args": "size: int, seed: int",
+        "sizes": (10, 22),
+        "dtypes": ["float32", "float64"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x",
+        "ret": "x",
+        "ref_body": "    x = data\n    return torch.cumsum(x, dim=0)",
+        "description": "Cumulative sum of a vector.",
+    },
+    "transpose_2d": {
+        "args": "rows: int, cols: int, seed: int",
+        "sizes": (8, 12),
+        "dtypes": ["float32", "float64"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((rows, cols), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x",
+        "ret": "x",
+        "ref_body": "    x = data\n    return x.t()",
+        "description": "Transpose of a 2-D matrix.",
+    },
+    "maxpool_rows": {
+        "args": "rows: int, cols: int, k: int, seed: int",
+        "sizes": (8, 11),
+        "dtypes": ["float32"],
+        "k_choices": [2, 3, 4, 5],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((rows, cols), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x, k",
+        "ret": "(x, k)",
+        "ref_body": "    x, k = data\n    return torch.nn.functional.max_pool1d(x.unsqueeze(0), kernel_size=k).squeeze(0)",
+        "description": "1-D max pooling over the columns of each row.",
+    },
+    "rmsnorm": {
+        "args": "size: int, eps: float, seed: int",
+        "sizes": (10, 24),
+        "dtypes": ["float32", "float64"],
+        "eps_choices": [1e-5, 1e-6, 1e-3],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    w = torch.rand(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen) + 0.5\n    return x, w, eps",
+        "ret": "(x, w, eps)",
+        "ref_body": "    x, w, eps = data\n    ms = (x * x).mean()\n    return x / torch.sqrt(ms + eps) * w",
+        "description": "RMS normalization (Mistral-style: no mean subtraction, no bias) with learned weight.",
+    },
+    "swiglu": {
+        "args": "size: int, seed: int",
+        "sizes": (10, 24),
+        "dtypes": ["float32", "float64"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x1 = torch.randn(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    x2 = torch.randn(size, device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x1, x2",
+        "ret": "(x1, x2)",
+        "ref_body": "    x1, x2 = data\n    return torch.nn.functional.silu(x1) * x2",
+        "description": "SwiGLU gating (Mistral-style): silu(x1) * x2.",
+    },
+    "ternary_matmul": {
+        "args": "m: int, n: int, k: int, seed: int",
+        "sizes": (5, 11),
+        "dtypes": ["float32"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((m, k), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    w = torch.randint(-1, 2, (n, k), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    return x, w",
+        "ret": "(x, w)",
+        "ref_body": "    x, w = data\n    return x @ w.T",
+        "description": "Matmul with ternary weights {-1,0,+1} (LittleBit 1.5-bit style).",
+    },
+    "int4_dequant_matmul": {
+        "args": "m: int, n: int, k: int, seed: int",
+        "sizes": (5, 11),
+        "dtypes": ["float32"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randn((m, k), device=TEST_DEVICE, dtype=DTYPE, generator=gen)\n    q = torch.randint(0, 16, (n, k), device=TEST_DEVICE, dtype=torch.int8, generator=gen)\n    g = 64\n    scales = torch.rand((n, k // g), device=TEST_DEVICE, dtype=DTYPE, generator=gen) + 0.01\n    return x, q, scales",
+        "ret": "(x, q, scales)",
+        "ref_body": "    x, q, scales = data\n    g = scales.shape[1]\n    w = (q.float() - 7.5).repeat_interleave(g, dim=1)[:, :q.shape[1]] * scales.repeat_interleave(g, dim=1)[:, :q.shape[1]]\n    return x @ w.T",
+        "description": "Dequantize int4 codes with per-group scales and matmul (quantized-linear layer).",
+    },
+    "pack_nibbles": {
+        "args": "size: int, seed: int",
+        "sizes": (10, 20),
+        "dtypes": ["int8"],
+        "gen_body": "    gen = torch.Generator(device=TEST_DEVICE)\n    gen.manual_seed(seed)\n    x = torch.randint(0, 16, (size + size % 2,), device=TEST_DEVICE, dtype=torch.int8, generator=gen)\n    return x",
+        "ret": "x",
+        "ref_body": "    x = data\n    if x.shape[0] % 2:\n        x = torch.cat([x, torch.zeros(1, dtype=x.dtype, device=x.device)])\n    return (x[0::2].to(torch.uint8) << 4) | x[1::2].to(torch.uint8)",
+        "description": "Pack int4 codes two-per-byte into uint8 (payload packing).",
+    },
 }
 
 
@@ -99,13 +182,16 @@ def _sample_params(spec: dict, rng: random.Random, shape_scale: int = 1) -> dict
         params["eps"] = rng.choice(spec["eps_choices"])
     if "approximate_choices" in spec:
         params["approximate"] = rng.choice(spec["approximate_choices"])
+    if "k_choices" in spec:
+        params["k"] = rng.choice(spec["k_choices"])
     if "dims" in spec and spec.get("args", "").startswith("seq"):
         params["seq"] = 1 << rng.randint(lo, hi_eff)
         params["head_dim"] = rng.choice(spec["dims"])
     elif "rows" in spec["args"]:
         params["rows"] = 1 << rng.randint(lo, hi_eff)
         params["cols"] = min(1 << rng.randint(lo, hi_eff), (1 << 24) // params["rows"])
-        params["dim"] = rng.choice(spec["dims"])
+        if "dims" in spec:
+            params["dim"] = rng.choice(spec["dims"])
     elif "m:" in spec["args"]:
         params["m"] = 1 << rng.randint(lo, hi_eff)
         params["n"] = 1 << rng.randint(lo, hi_eff)
@@ -179,11 +265,13 @@ def generate_instance(root: Path, spec_name: str, case_id: str, seed: int, devic
 
 def generate_dataset(
     output: Path, device: str, train: int, holdout: int, seed: int = 0, holdout_families: int = 2,
-    shape_scale: int = 1,
+    shape_scale: int = 1, n_families: int = 0,
 ) -> dict:
     """Mint train/holdout instances with whole spec families reserved for holdout."""
     output.mkdir(parents=True, exist_ok=True)
     specs = list(SPECS)
+    if n_families:
+        specs = specs[:n_families]
     random.Random(seed).shuffle(specs)
     if not 0 < holdout_families < len(specs):
         raise ValueError(f"holdout_families must be in 1..{len(specs) - 1}, got {holdout_families}")
@@ -215,13 +303,14 @@ def main() -> None:
     parser.add_argument("--holdout", type=int, default=6)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--holdout-families", type=int, default=2)
+    parser.add_argument("--n-families", type=int, default=0, help="truncate SPECS to the first N families (reproduce older case sets)")
     parser.add_argument("--shape-scale", type=int, default=1, help="widen the log2 size range (1 = current sizes; larger = bigger kernels, slower verifier, more proxy/full divergence)")
     args = parser.parse_args()
     if args.train < 1 or args.holdout < 1:
         parser.error("train and holdout counts must be positive")
     if args.shape_scale < 1:
         parser.error("--shape-scale must be >= 1")
-    manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families, args.shape_scale)
+    manifest = generate_dataset(args.output, args.device, args.train, args.holdout, args.seed, args.holdout_families, args.shape_scale, args.n_families)
     sys.stdout.write(
         f"generated {len(manifest['train'])} train + {len(manifest['holdout'])} holdout instances "
         f"(holdout families: {', '.join(manifest['families']['holdout'])}) in {args.output}" + chr(10)

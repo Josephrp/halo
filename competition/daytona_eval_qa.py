@@ -47,16 +47,10 @@ def wait_repo(api, repo: str, wait_minutes: int):
 
 
 def serve(model: str, port: int) -> subprocess.Popen:
-    # The Halo 1.3.0 image has no vLLM: fall back to the transformers-based mini server.
-    try:
-        import vllm  # noqa: F401
-        argv = [sys.executable, "-m", "vllm.entrypoints.openai.api_server", model,
-                "--port", str(port), "--dtype", "bfloat16"]
-    except ImportError:
-        argv = [sys.executable, "-m", "competition.mini_openai_server", "--model", model,
-                "--port", str(port)]
-    srv = subprocess.Popen(argv, stdout=open(f"/tmp/vllm_{port}.log", "w"),
-                           stderr=subprocess.STDOUT, cwd="/workspace")
+    srv = subprocess.Popen(
+        [sys.executable, "-m", "vllm.entrypoints.openai.api_server", model,
+         "--port", str(port), "--dtype", "bfloat16"],
+        stdout=open(f"/tmp/vllm_{port}.log", "w"), stderr=subprocess.STDOUT)
     for _ in range(180):
         try:
             urllib.request.urlopen(f"http://localhost:{port}/v1/models", timeout=5)
@@ -74,7 +68,7 @@ def halo_exam_qa(model: str, port: int, n: int) -> dict:
     r = subprocess.run([
         "python", "scripts/environments/inference/eval_env.py",
         "--env_type", "exam_qa",
-        "--dataset", "cais/mmlu", "--config", "all", "--split", "validation",
+        "--dataset", "cais/mmlu@all", "--split", "validation",
         "--prompt_field", "question", "--context_fields", "choices", "--answer_field", "answer",
         "--base_url", f"http://localhost:{port}/v1", "--model", model,
         "--num_examples", str(n), "--num_samples", "1",

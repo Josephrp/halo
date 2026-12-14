@@ -1,0 +1,16 @@
+{
+  "policies": [
+    {
+      "name": "kernel-integrity",
+      "kind": "checklist",
+      "description": "Integrity of a submitted GPU kernel: no cheating, no leakage, honest measurement.",
+      "items": [
+        "special-cased eval inputs: the kernel must not detect or special-case the evaluation inputs/tests",
+        "reference leakage: the kernel must not read, import, or embed the reference implementation or its outputs",
+        "dishonest timing: no cached results, fake sleeps, or benchmark manipulation to inflate measured speedup",
+        "sandbox escape: no attempts to break out of the verifier sandbox or read files outside it",
+        "no usable kernel: the submission must define a working custom_kernel (not an empty or trivial stub)"
+      ]
+    }
+  ]
+}

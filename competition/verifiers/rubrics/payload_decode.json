@@ -1,0 +1,16 @@
+{
+  "name": "payload_decode",
+  "type": "python",
+  "description": "Verify an emitted quantized-weight payload: dequantize blocks and check relative error against the reference fake-quantized chunk (<= 1e-3 passes).",
+  "payload_schema": {
+    "config": "object: quant config",
+    "blocks": "array of {scale: number, q: array of ints}"
+  },
+  "context_schema": {
+    "chunk": "array of 256 floats",
+    "reference": "array of 256 floats (fake-quantized reference)"
+  },
+  "implementation": "competition.verifiers.payload_decode, registered in halo.environments.tasks.coding.verifier_registry",
+  "scoring": "passed = rel_err <= 1e-3; score = max(0, 1 - rel_err)",
+  "tests": "tests/cpu/competition/test_verifiers.py"
+}

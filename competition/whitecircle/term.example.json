@@ -1,0 +1,11 @@
+{
+  "source": "whitecircle",
+  "name": "integrity",
+  "environment_id": "REPLACE_WITH_YOUR_ENVIRONMENT_ID",
+  "policies": ["df20face-56a4-4f05-9512-379296835e96"],
+  "weight": 0.25,
+  "view": "final",
+  "on_error": "neutral",
+  "request_timeout": 20,
+  "max_retries": 2
+}
