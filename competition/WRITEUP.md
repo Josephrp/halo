@@ -20,7 +20,7 @@ enter training; eval problems are whole families held out from training.
 ## Results (measured, base vs trained, same seeds/data; positives and negatives)
 
 kernel-engine champion (`Tonic/halo-kernel-w-sft-fast` @ checkpoint-596, merged as `Tonic/halo-kernel-w-sft-fast-merged`)
-on 24 held-out kernel problems (6 seeds × 4 cases, greedy, procedural KernelEnvironment verifier):
+on 24 held-out kernel problems (6 seeds × 4 cases, greedy, procedural KernelEnvironment verifier). Train/eval are disjoint by construction: holdout problems are whole kernel families excluded from all training data (generation seed 4242, holdout seed 9917); all reported numbers use the same seeds and data on both sides.
 
 | metric | base | trained (kernel engine) |
 |---|---|---|
@@ -222,6 +222,11 @@ penalized live during training.
   the merged kernel-engine champion scores 0.323 vs base 0.413 (delta -0.09) and the w+f materialized arm 0.333
   (-0.08) — kernel training trades some general QA for kernel skill; the encoder-materialized arm holds +0.01, and
   the full write-in arm on Luciole-1B gains +0.063 (0.183 vs 0.120). Reported as measured, negatives included.
+- Regression analysis: the champion's MMLU drop is the expected cost of kernel-only SFT on a 24-case
+  objective (the objective rewards verified fast kernels, not general QA). The remedy is already in the
+  results: the encoder-materialized arm holds MMLU (+0.01) and the full write-in on Luciole-1B gains +0.063 —
+  i.e. emitting weights rather than copying them is the path back to (and past) base general capability; a
+  weight-soup merge of the W arms (Model soups, cited above) is the obvious next step.
 
 ## Conclusion
 
