@@ -119,7 +119,7 @@ finetune:
   generated_with: ["nebius: Qwen3-235B-A22B-Instruct-2507 (teacher)", "openrouter: Qwen3-Coder:free (diversity)"]
   eval_command: "bash competition/eval_holdout.sh <model-repo-or-path>   # run with Qwen/Qwen3-4B-Instruct-2507 (base) and with Tonic/halo-kernel-w-sft-fast-merged (trained, merged champion); prints pass@1 on the 24-case holdout"
   eval_data: "Tonic/halo-kernel-probs-18 (holdout.jsonl + case dirs, public)"
-  post: "https://x.com/josephpollack/status/2131135014658306532"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
+  post: "https://x.com/josephpollack/status/2132358124556460083"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
 # ------------------------------------------------------------------------------------------------------------
