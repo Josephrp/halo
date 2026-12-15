@@ -114,11 +114,11 @@ finetune:
                         # make it public for your final submission.
   recipe: "examples/sft/kernel/qwen3-4b-kernel-sft.yaml"
   command: "modal run competition/modal_w_sft.py::train_w_sft --upload-repo Tonic/halo-kernel-w-sft-fast --data-file train_fast.jsonl --tag fast   # Modal L4 on the Halo blackwell-1.3.0 image; renders the recipe and runs python scripts/training/sft.py"
-  dataset: "Tonic/halo-kernel-mt-data (train_fast.jsonl: the FULL training set, 4767 verified multi-turn trajectories)"
+  dataset: "https://huggingface.co/datasets/Tonic/halo-kernel-mt-data (train_fast.jsonl: the FULL training set, 4767 verified multi-turn trajectories)"
   dataset_code: "competition/kernelgen2.py + competition/modal_teacher.py"
   generated_with: ["nebius: Qwen3-235B-A22B-Instruct-2507 (teacher)", "openrouter: Qwen3-Coder:free (diversity)"]
   eval_command: "bash competition/eval_holdout.sh <model-repo-or-path>   # run with Qwen/Qwen3-4B-Instruct-2507 (base) and with Tonic/halo-kernel-w-sft-fast-merged (trained, merged champion); prints pass@1 on the 24-case holdout"
-  eval_data: "Tonic/halo-kernel-probs-18 (holdout.jsonl + case dirs, public)"
+  eval_data: "https://huggingface.co/datasets/Tonic/halo-kernel-probs-18 (holdout.jsonl + case dirs, public)"
   post: "https://x.com/josephpollack/status/2132358124556460083"              # FOR YOUR FINAL SUBMISSION: address of your post on X (https://x.com/<you>/status/<number>)
                         # about what you fine-tuned with Halo, with a link to your writeup
 
@@ -129,7 +129,7 @@ finetune:
 # much, and why. A platform you don't disclose there can't count toward its partner's track.
 partner:
   used: "modal: teacher-data grading, kernel-engine champion SFT on L4, encoder SFT v1/v2 and encoder A/B emission evals (competition/modal_w_sft.py, modal_teacher.py, modal_f_*.py). nebius (Token Factory): primary teacher completions (Qwen3-235B-A22B-Instruct-2507). openrouter: diversity teacher (Qwen3-Coder:free) and API-side eval. Also used, but not prize-eligible partner IDs: Daytona RTX 4090 fleet (kernel-engine v2 SFT, encoder A/B, materialization, multi-base arms; competition/daytona_fleet.py) and HuggingFace Jobs rtx-pro-6000 (GRPO arms). white-circle: the kernel-integrity checklist ran as a live reward term (source: whitecircle, weight 0.25, view: final, on_error: neutral) inside Halo environmental GRPO on the kernel environment — 7 launched arms (r33/r35 x seeds 64122/90417 x alpha {0, 0.5}), White Circle API returned 200 on every scored event; the 4 r35 arms recorded per-step integrity metrics for 28/28 steps (100% scored, mean flagged confidence 0.7375, i.e. violation rate 0.2625); audit: competition/results/wc_audit.json, per-arm logs in Tonic/halo-kernel-ziburu-large-bit-grpo-wc-*. All of these are in the writeup's Platforms used section. OpenAI and Mistral base models are also post-trained as multi-base arms: openai/gpt-oss-20b -> Tonic/halo-kernel-w-sft-gptoss20b + Tonic/halo-ws-f-sft-gptoss20b; mistralai/Ministral-3-8B-Instruct-2512-BF16 -> Tonic/halo-kernel-w-sft-ministral8b + Tonic/halo-ws-f-sft-ministral8b (head-to-head evals in Tonic/halo-demo-v1)."
-  url: "https://huggingface.co/spaces/Tonic/post-training-is-all-you-need (animated presentation); writeup: https://huggingface.co/spaces/Tonic/halo-writeup; demo/eval artifacts: https://huggingface.co/datasets/Tonic/halo-demo-v1"
+  url: "https://huggingface.co/spaces/Tonic/post-training-is-all-you-need"
   video: ""
 
 # ------------------------------------------------------------------------------------------------------------
